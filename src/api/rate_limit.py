@@ -29,6 +29,7 @@ Only these paths consume tokens — everything else (reads, CRUD,
 - ``POST /production/jobs/<name>/run``
 - ``POST /production/run-due``
 - ``POST /production/metrics-refresh``
+- ``GET /risk`` (Monte Carlo, up to 60 years x 20,000 simulations)
 
 Client identification
 ---------------------
@@ -81,6 +82,8 @@ _EXACT_LIMITED_PATHS = frozenset({
     "/prices/collect",
     "/production/run-due",
     "/production/metrics-refresh",
+    # Up to 60 years x 20,000 simulations per call: as expensive as a refresh.
+    "/risk",
 })
 
 _logger = logging.getLogger(__name__)

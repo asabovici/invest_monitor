@@ -200,6 +200,37 @@ invest-monitor wealth --portfolio "My Portfolio"
 invest-monitor research --portfolio "My Portfolio" --query "Deploy $100k without increasing tech exposure"
 ```
 
+## Web front end (React)
+
+A ProjectionLab-styled SPA in `web/` (a Rayfin project; the React code is `web/packages/frontend/`), served by Vite through `rayfin-local`. It runs
+**alongside** Streamlit — nothing was removed from the Streamlit dashboard.
+
+```bash
+uv run invest-monitor serve      # API on :8000
+cd web
+npm install --legacy-peer-deps   # first time only
+npm run dev                      # UI on :5173; needs rayfin-local, see web/RAYFIN_NOTES.md
+```
+
+Ten screens (the first five are listed below; `web/CLAUDE.md` has all ten), each backed by one aggregate endpoint so a page load is a
+single request. The rail scopes every screen to one portfolio or to all of
+them; the scope lives in the URL hash (`#risk?portfolio=SCHAB`), so a
+scoped screen is linkable:
+
+| Screen | Endpoint | Shows |
+|---|---|---|
+| Dashboard | `/dashboard` | Portfolio value over time, breakdowns by asset type and account, top holdings |
+| Holdings | `/dashboard` | Every position grouped by account or asset type, with filter |
+| Exposure | `/exposure` | Look-through: what your funds actually hold, by asset class and equity sector |
+| Risk | `/risk` | Chance of reaching a goal, Monte Carlo fan chart, trailing volatility / VaR / drawdown |
+| Income | `/income` | Projected annual and monthly income, by type, account and holding |
+
+Still Streamlit-only: agent chat, trade entry, position editing, the security
+master, look-through CSV upload, and production jobs.
+
+See `web/CLAUDE.md` for the conventions (theme tokens, palette
+validation, and the Vite proxy list that must track the API routers).
+
 ## Streamlit Dashboard
 
 ```bash

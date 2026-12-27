@@ -8,3 +8,8 @@ __pycache__/
 .pytest_cache/
 data*/reports/
 agent_summaries.json
+# Local artifacts that must not be committed
+data*/audit_log.jsonl
+data*/.backups/
+frontend/node_modules/
+frontend/dist/

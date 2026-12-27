@@ -1,0 +1,327 @@
+/** Typed client for the invest-monitor HTTP API.
+ *
+ *  Paths are relative so Vite's dev proxy (and any reverse proxy in front of
+ *  a built bundle) sees a single origin — no CORS config needed on the
+ *  Python side.
+ */
+
+export interface Holding {
+  ticker: string
+  /** Display name from the security master; falls back to the ticker. */
+  name: string
+  account: string
+  asset_type: string
+  quantity: number
+  price: number
+  market_value: number
+  cost: number
+}
+
+export interface ValueSeries {
+  dates: string[]
+  total: number[]
+  /** Keyed by asset type, aligned index-for-index with `dates`. */
+  by_type: Record<string, number[]>
+}
+
+export interface DashboardSnapshot {
+  market_value: number
+  cost: number
+  gain: number
+  /** Fixed stacking + colour order. Never re-sort this. */
+  asset_type_order: string[]
+  totals_by_type: Record<string, number>
+  totals_by_account: Record<string, number>
+  series: ValueSeries
+  holdings: Holding[]
+  /** Tickers with no usable price; excluded from every total. */
+  unpriced: string[]
+}
+
+export class ApiError extends Error {
+  // Declared explicitly rather than as a constructor parameter property,
+  // which `erasableSyntaxOnly` disallows.
+  readonly status: number
+
+  constructor(status: number, message: string) {
+    super(message)
+    this.name = 'ApiError'
+    this.status = status
+  }
+}
+
+async function get<T>(path: string, dataDir?: string): Promise<T> {
+  let res: Response
+  try {
+    res = await fetch(path, {
+      headers: dataDir ? { 'X-Data-Dir': dataDir } : {},
+    })
+  } catch {
+    // fetch only rejects on a transport failure — almost always "API isn't running".
+    throw new ApiError(0, 'Could not reach the API.')
+  }
+  if (!res.ok) {
+    let detail = `${res.status} ${res.statusText}`
+    try {
+      const body = await res.json()
+      if (body?.detail) detail = String(body.detail)
+    } catch {
+      /* non-JSON error body — keep the status line */
+    }
+    throw new ApiError(res.status, detail)
+  }
+  return (await res.json()) as T
+}
+
+/** Builds a query string, omitting empty values so an unscoped request
+ *  stays byte-identical to the URL the API served before scoping existed. */
+function qs(params: Record<string, string | number | undefined | null>): string {
+  const q = new URLSearchParams()
+  for (const [k, v] of Object.entries(params)) {
+    if (v !== undefined && v !== null && v !== '') q.set(k, String(v))
+  }
+  const s = q.toString()
+  return s ? `?${s}` : ''
+}
+
+export interface PortfolioSummary {
+  name: string
+  position_count: number
+  /** Σ(quantity × cost_basis_per_share). Cost, not market value. */
+  total_cost: number
+}
+
+/** Names for the scope selector. Deliberately the cheap listing endpoint —
+ *  it reads no price files, so the rail costs nothing to populate. */
+export const fetchPortfolios = (dataDir?: string) =>
+  get<PortfolioSummary[]>('/portfolios', dataDir)
+
+export const fetchDashboard = (dataDir?: string, portfolio?: string | null) =>
+  get<DashboardSnapshot>(`/dashboard${qs({ portfolio })}`, dataDir)
+
+export interface Slice { label: string; value: number; weight: number }
+export interface Contributor { ticker: string; name: string; value: number }
+export interface Breakdown {
+  slices: Slice[]
+  base: number
+  covered: number
+  unclassified: number
+  top_contributors: Record<string, Contributor[]>
+}
+export interface ExposureReport {
+  market_value: number
+  by_asset_class: Breakdown
+  by_sector: Breakdown
+  /** Inverse-fund equity, as a positive number; not allocatable to sectors. */
+  short_equity: number
+  as_of: string
+  unprofiled_funds: string[]
+  renormalised_funds: string[]
+}
+
+export const fetchExposure = (dataDir?: string, portfolio?: string | null) =>
+  get<ExposureReport>(`/exposure${qs({ portfolio })}`, dataDir)
+
+export interface RiskMetrics {
+  annualised_volatility: number
+  historical_var_95: number
+  monte_carlo_var_95: number
+  historical_var_99: number
+  /** Mean return among the worst 5% of days — the loss once VaR is breached. */
+  expected_shortfall_95: number
+  expected_shortfall_99: number
+  max_drawdown: number
+  /** Fall from the running peak as at the last observation. */
+  current_drawdown: number
+  best_day: number
+  worst_day: number
+  observations: number
+}
+export interface ProjectionBands {
+  dates: string[]
+  p5: number[]; p25: number[]; p50: number[]; p75: number[]; p95: number[]
+}
+export interface Projection {
+  years: number
+  num_simulations: number
+  monthly_contribution: number
+  total_contributions: number
+  goal_amount: number | null
+  probability_of_success: number | null
+  expected_value: number
+  final_percentiles: Record<string, number>
+  bands: ProjectionBands
+  assumed_annual_return: number
+  assumed_annual_volatility: number
+}
+export interface RiskReport {
+  market_value: number
+  metrics: RiskMetrics
+  projection: Projection
+  holdings_covered: number
+  holdings_total: number
+  /** Suspect price points excluded from the fit. */
+  data_notes: string[]
+}
+
+export const fetchRisk = (params: {
+  dataDir?: string; years: number; goal?: number; monthly: number
+  portfolio?: string | null
+  /** Omit to use the API default (2000). The Risk screen reads only the
+   *  measured metrics, so it asks for the minimum rather than paying for
+   *  paths it never draws. */
+  simulations?: number
+}) =>
+  get<RiskReport>(
+    `/risk${qs({
+      years: params.years,
+      monthly_contribution: params.monthly,
+      goal_amount: params.goal || undefined,
+      num_simulations: params.simulations,
+      portfolio: params.portfolio,
+    })}`,
+    params.dataDir,
+  )
+
+export interface IncomeHolding {
+  ticker: string; name: string; account: string; asset_type: string
+  market_value: number; annual_income: number; monthly_income: number
+  yield_pct: number; payment_frequency: number
+}
+export interface IncomeBucket {
+  label: string; annual_income: number; market_value: number; yield_pct: number
+}
+export interface IncomeReport {
+  market_value: number
+  annual_income: number
+  monthly_income: number
+  portfolio_yield_pct: number
+  by_asset_type: IncomeBucket[]
+  by_account: IncomeBucket[]
+  holdings: IncomeHolding[]
+  non_income_value: number
+  non_income_tickers: string[]
+}
+
+export const fetchIncome = (dataDir?: string, portfolio?: string | null) =>
+  get<IncomeReport>(`/income${qs({ portfolio })}`, dataDir)
+
+export interface TickerSeries {
+  ticker: string
+  asset_type: string
+  market_value: number
+  /** Index-for-index with `dates`; null before the ticker's first sample. */
+  cumulative_return: (number | null)[]
+  total_return: number
+}
+export interface PerformanceReport {
+  dates: string[]
+  series: TickerSeries[]
+  portfolio_cumulative_return: (number | null)[]
+  portfolio_total_return: number
+  excluded: string[]
+}
+
+export const fetchPerformance = (
+  dataDir?: string, portfolio?: string | null, start?: string | null,
+) => get<PerformanceReport>(`/performance${qs({ portfolio, start })}`, dataDir)
+
+export interface AttributionContributor {
+  ticker: string
+  /** Decimal, summed over the window. */
+  contribution_to_return: number
+  /** Mean weight of the position over the window, as a fraction. */
+  average_weight: number
+}
+export interface AttributionReport {
+  portfolio_name: string
+  start_date: string
+  end_date: string
+  cumulative_return: number
+  max_drawdown: number
+  dates: string[]
+  daily_returns: (number | null)[]
+  top_contributors: AttributionContributor[]
+  top_detractors: AttributionContributor[]
+}
+
+export const fetchAttribution = (portfolio: string, dataDir?: string, topN = 10) =>
+  get<AttributionReport>(
+    `/reports/attribution/${encodeURIComponent(portfolio)}${qs({ top_n: topN })}`,
+    dataDir,
+  )
+
+async function post<T>(path: string, body: unknown, dataDir?: string): Promise<T> {
+  let res: Response
+  try {
+    res = await fetch(path, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(dataDir ? { 'X-Data-Dir': dataDir } : {}),
+      },
+      body: JSON.stringify(body),
+    })
+  } catch {
+    throw new ApiError(0, 'Could not reach the API.')
+  }
+  if (!res.ok) {
+    let detail = `${res.status} ${res.statusText}`
+    try {
+      const b = await res.json()
+      if (b?.detail) detail = String(b.detail)
+    } catch {
+      /* non-JSON error body — keep the status line */
+    }
+    throw new ApiError(res.status, detail)
+  }
+  return (await res.json()) as T
+}
+
+export interface StressScenarioInfo {
+  scenario_id: string
+  /** sector key → shock as a FRACTION (-0.55 = -55%). Unlike the row and
+   *  total figures below, which are percents. */
+  sector_shocks: Record<string, number>
+  non_equity_shocks: Record<string, number>
+}
+export interface StressShockRow {
+  ticker: string
+  asset_type: string
+  base_value: number
+  /** PERCENT, not a fraction — the API sends -10.0 for -10%. */
+  shock_pct: number
+  new_value: number
+  change_usd: number
+  /** How the shock was derived: a sector hit, a fund profile, a fallback. */
+  source: string
+}
+export interface StressTestResult {
+  portfolio_name: string
+  scenario_id: string | null
+  base_value: number
+  new_value: number
+  total_change_usd: number
+  /** PERCENT, like shock_pct. */
+  total_change_pct: number
+  rows: StressShockRow[]
+}
+
+export const fetchStressScenarios = (dataDir?: string) =>
+  get<StressScenarioInfo[]>('/scenarios/stress', dataDir)
+
+export const runStress = (portfolio: string, scenarioId: string, dataDir?: string) =>
+  post<StressTestResult>(
+    `/scenarios/stress/${encodeURIComponent(portfolio)}`,
+    { scenario_id: scenarioId },
+    dataDir,
+  )
+
+export interface CorrelationReport {
+  portfolio_name: string
+  tickers: string[]
+  matrix: Record<string, Record<string, number>>
+}
+
+export const fetchCorrelation = (portfolio: string, dataDir?: string) =>
+  get<CorrelationReport>(`/reports/correlation/${encodeURIComponent(portfolio)}`, dataDir)
