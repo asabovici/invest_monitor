@@ -40,6 +40,7 @@ from src.services.schemas.risk import (
     RiskMetrics,
     RiskReport,
 )
+from src.services.tickers import price_path
 
 _TRADING_DAYS = 252
 _DAYS_PER_MONTH = 21
@@ -98,8 +99,8 @@ def _daily_returns(
     notes: list[str] = []
 
     for t in tickers:
-        path = os.path.join(data_dir, "prices", f"{t}.parquet")
-        if not os.path.exists(path):
+        path = price_path(data_dir, t)
+        if path is None or not os.path.exists(path):
             continue
         try:
             s = pd.read_parquet(path)["price"].dropna()

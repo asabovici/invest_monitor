@@ -7,6 +7,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from src.services.tickers import Ticker
+
 
 TradeSide = Literal["BUY", "SELL"]
 
@@ -39,7 +41,7 @@ class RecordTradeRequest(BaseModel):
     """
 
     portfolio_name: str = Field(..., min_length=1)
-    ticker: str = Field(..., min_length=1)
+    ticker: Ticker
     side: TradeSide
     quantity: float = Field(..., gt=0)
     trade_price: float = Field(..., gt=0)

@@ -11,6 +11,8 @@ from __future__ import annotations
 
 from pydantic import BaseModel, Field
 
+from src.services.tickers import Ticker
+
 
 class PositionView(BaseModel):
     """One row of a portfolio's position table, as exposed to clients."""
@@ -60,7 +62,7 @@ class PositionInput(BaseModel):
     (``Stock``, ``Bond``, ``ETF``, ``Fund``, ``Cash``, ``CD``, ``Crypto``).
     """
 
-    ticker: str
+    ticker: Ticker
     quantity: float = Field(..., gt=0)
     cost_basis_per_share: float = Field(..., ge=0)
     asset_type: str = "Stock"

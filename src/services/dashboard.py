@@ -29,6 +29,7 @@ from functools import lru_cache
 import pandas as pd
 
 from src.services._db import _get_db
+from src.services.tickers import price_path
 from src.services.schemas.dashboard import DashboardSnapshot, Holding, ValueSeries
 
 # Cash and CDs are held at par and have no price file by design.
@@ -38,8 +39,8 @@ _FREQ = "W-FRI"
 
 
 def _price_history(data_dir: str, ticker: str) -> pd.Series | None:
-    path = os.path.join(data_dir, "prices", f"{ticker}.parquet")
-    if not os.path.exists(path):
+    path = price_path(data_dir, ticker)
+    if path is None or not os.path.exists(path):
         return None
     try:
         s = pd.read_parquet(path)["price"].dropna()
