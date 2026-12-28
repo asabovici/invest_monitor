@@ -35,6 +35,7 @@ npm run lint
 | `views/Trades.tsx` | `/trades` | Per-portfolio ledger + record-a-trade form (the only write screen); 4xx messages shown inline |
 | `views/Positions.tsx` | `/portfolios/{name}` + `/assets` | Per-portfolio; edit quantity and cost per share in place, delete (second click), add a position (asks for name/type/sector when the ticker is new). Changes the position only: no trade is recorded |
 | `views/SecurityMaster.tsx` | `/assets` | Global (works under All); search, edit a row (name, type, currency, sector, income rate, payment frequency), add an asset. No delete. Income rate unit shown by type |
+| `views/Portfolios.tsx` | `/portfolios` | Global; every portfolio (empty ones too) with position count and cost, create, delete behind a typed-name confirmation that lists what is removed. A create or delete refetches the sidebar list, and deleting the current scope falls back to All |
 
 Routing is the URL hash, handled by `useHashRoute` in `App.tsx` — so
 screens are deep-linkable and Back works. There is no router library. The
