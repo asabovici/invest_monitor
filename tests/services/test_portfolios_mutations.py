@@ -449,3 +449,21 @@ def test_request_models_refuse_non_finite_and_non_positive_numbers() -> None:
     for bad in (-1, float("nan"), float("inf")):
         with pytest.raises(Exception):
             UpdatePositionRequest(cost_basis_per_share=bad)
+
+
+def test_csv_import_refuses_unsafe_tickers_and_writes_nothing(tmp_path) -> None:
+    """A stored ticker of '..' made DELETE /portfolios/P/positions/.. resolve to
+    DELETE /portfolios/P in a browser, so the import must not store one."""
+    data_dir = str(tmp_path)
+    header = _SAMPLE_CSV.splitlines()[0]
+    for bad in ("..", ".", "a/b", "../x", "A B"):
+        with pytest.raises(ValueError, match="Invalid ticker"):
+            load_portfolio_from_csv(data_dir, "Bad", header + f"\n{bad},Bad Co,Stock,10,50.0,USD,Tech\n")
+    assert list_portfolio_names(data_dir) == []
+    assert _get_db(data_dir).get_all_assets().empty
+
+
+def test_csv_import_accepts_the_sample_with_dotted_tickers(tmp_path) -> None:
+    header = _SAMPLE_CSV.splitlines()[0]
+    detail = load_portfolio_from_csv(str(tmp_path), "Dots", header + "\nBF.B,Brown-Forman,Stock,3,120.0,USD,Staples\n")
+    assert [p.ticker for p in detail.positions] == ["BF.B"]

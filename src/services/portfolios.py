@@ -6,8 +6,11 @@ API_REFACTOR_PLAN.md §5.
 
 from __future__ import annotations
 
+import io
 import tempfile
 from pathlib import Path
+
+import pandas as pd
 
 from src.services.schemas.portfolio import (
     LoadCsvRequest,
@@ -20,6 +23,7 @@ from src.services.schemas.portfolio import (
 )
 from src.data.ingestion import Ingester
 from src.services._db import _get_db
+from src.services.tickers import is_valid_ticker
 from src.models import Asset, AssetType, Portfolio, Position
 
 
@@ -133,6 +137,33 @@ def delete_portfolio(data_dir: str, name: str) -> None:
     db.delete_portfolio(name)
 
 
+def _check_csv_tickers(csv_text: str) -> None:
+    """Refuse a CSV whose tickers could not be stored safely, before anything is written.
+
+    The ingester stores ``Ticker`` as given, and a ticker becomes a file name and
+    a URL path segment; one made only of dots would let a browser turn
+    ``DELETE /portfolios/P/positions/..`` into ``DELETE /portfolios/P``. Same
+    rule as every other way a ticker enters (``src.services.tickers``).
+    """
+    try:
+        frame = pd.read_csv(io.StringIO(csv_text), dtype=str)
+    except (pd.errors.ParserError, pd.errors.EmptyDataError):
+        return  # not a CSV at all: the ingester reports it
+    values: list[str] = []
+    if "Ticker" in frame.columns:
+        values += frame["Ticker"].dropna().tolist()
+    if "ConstituentTickers" in frame.columns:
+        for cell in frame["ConstituentTickers"].dropna():
+            values += [t.strip() for t in str(cell).split(",") if t.strip()]
+    bad = sorted({v for v in values if not is_valid_ticker(v)})
+    if bad:
+        shown = ", ".join(repr(v) for v in bad[:5])
+        raise ValueError(
+            f"Invalid ticker(s) in CSV: {shown}. A ticker may use letters, digits and "
+            "^ = . _ - only (up to 32 characters) and cannot be only dots."
+        )
+
+
 def load_portfolio_from_csv(
     data_dir: str, name: str, csv_text: str
 ) -> PortfolioDetail:
@@ -143,11 +174,12 @@ def load_portfolio_from_csv(
     ``Ingester`` behaviour).
 
     Raises:
-        ValueError: ``name`` or ``csv_text`` is empty.
+        ValueError: ``name`` or ``csv_text`` is empty, or a ticker is invalid.
     """
     name = _clean_name(name)
     if not (csv_text or "").strip():
         raise ValueError("csv_text is empty.")
+    _check_csv_tickers(csv_text)
 
     db = _get_db(data_dir)
     with tempfile.NamedTemporaryFile(
