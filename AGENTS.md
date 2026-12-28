@@ -241,7 +241,7 @@ uv run invest-monitor research --portfolio "My Portfolio" --query "I want to add
 |---|---|
 | `list_portfolios` | List all portfolios in the database. |
 | `lookup_asset_info(tickers_csv)` | Live yfinance lookup for one or more tickers (comma-separated): name, sector, industry, asset type, current price, 52-week range, beta, market cap. |
-| `fetch_asset_prices(tickers_csv, period="1y")` | Download price history from Yahoo Finance and save to the local database. Also saves asset metadata (name, sector, type) so tickers can be used in simulations. Always call this before `simulate_allocation` for new tickers. |
+| `fetch_asset_prices(tickers_csv, period="1y")` | Download price history from Yahoo Finance and save to the local database. For a ticker not yet in the security master it also saves asset metadata (name, sector, type) so it can be used in simulations; a ticker already there keeps its stored asset unchanged (income rate, payment frequency, constituents and type are never overwritten). Always call this before `simulate_allocation` for new tickers. |
 
 #### Baseline & simulation
 
