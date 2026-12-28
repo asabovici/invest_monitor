@@ -4,8 +4,8 @@ Vite + React + TypeScript SPA, styled after ProjectionLab, talking to the
 FastAPI app in `src/api/`. It lives in a Rayfin project: the React code is
 `web/packages/frontend/`, and `rayfin-local` serves it. Rayfin's data layer,
 functions and auth are **not** used; see `web/RAYFIN_NOTES.md`. It runs **alongside** the Streamlit dashboard —
-Streamlit still owns agent chat, the security
-master and production jobs, and nothing was removed from it.
+Streamlit still owns agent chat and production
+jobs, and nothing was removed from it.
 
 Install `rayfin-local` first (see `RAYFIN_NOTES.md`), then:
 
@@ -34,6 +34,7 @@ npm run lint
 | `views/Correlation.tsx` | `/reports/correlation/{portfolio}` | Per-portfolio heatmap + top pairs; flat-price tickers shown n/a |
 | `views/Trades.tsx` | `/trades` | Per-portfolio ledger + record-a-trade form (the only write screen); 4xx messages shown inline |
 | `views/Positions.tsx` | `/portfolios/{name}` + `/assets` | Per-portfolio; edit quantity and cost per share in place, delete (second click), add a position (asks for name/type/sector when the ticker is new). Changes the position only: no trade is recorded |
+| `views/SecurityMaster.tsx` | `/assets` | Global (works under All); search, edit a row (name, type, currency, sector, income rate, payment frequency), add an asset. No delete. Income rate unit shown by type |
 
 Routing is the URL hash, handled by `useHashRoute` in `App.tsx` — so
 screens are deep-linkable and Back works. There is no router library. The
