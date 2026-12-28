@@ -80,15 +80,35 @@ def _detail_from_portfolio(portfolio: Portfolio) -> PortfolioDetail:
 # ── Mutations ──────────────────────────────────────────────────────────────────
 
 
-def create_portfolio(data_dir: str, name: str) -> PortfolioDetail:
-    """Create an empty portfolio.
+_MAX_NAME_LENGTH = 64
 
-    Raises:
-        ValueError: ``name`` is empty or a portfolio with that name already exists.
+
+def _clean_name(name: str | None) -> str:
+    """Strip and validate a new portfolio name.
+
+    A name ends up in URL paths (``/portfolios/{name}``) and in the hash route,
+    so a ``/`` or ``\\`` would make it unreachable, and control characters
+    are never intended. Everything else, including spaces, ``&``, ``%``, ``#``
+    and ``?``, is fine because clients percent-encode it.
     """
     name = (name or "").strip()
     if not name:
         raise ValueError("Portfolio name is required.")
+    if any(c in "/\\" or ord(c) < 32 or ord(c) == 127 for c in name):
+        raise ValueError("Portfolio name cannot contain / or \\ or control characters.")
+    if len(name) > _MAX_NAME_LENGTH:
+        raise ValueError(f"Portfolio name is limited to {_MAX_NAME_LENGTH} characters.")
+    return name
+
+
+def create_portfolio(data_dir: str, name: str) -> PortfolioDetail:
+    """Create an empty portfolio.
+
+    Raises:
+        ValueError: ``name`` is empty, contains ``/``, ``\\`` or a control character,
+            is over 64 characters, or a portfolio with that name already exists.
+    """
+    name = _clean_name(name)
     db = _get_db(data_dir)
     if name in db.list_portfolios():
         raise ValueError(f"Portfolio '{name}' already exists.")
@@ -120,9 +140,7 @@ def load_portfolio_from_csv(
     Raises:
         ValueError: ``name`` or ``csv_text`` is empty.
     """
-    name = (name or "").strip()
-    if not name:
-        raise ValueError("Portfolio name is required.")
+    name = _clean_name(name)
     if not (csv_text or "").strip():
         raise ValueError("csv_text is empty.")
 

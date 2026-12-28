@@ -272,12 +272,26 @@ class Database:
         return Portfolio(name=name, positions=positions)
 
     def delete_portfolio(self, name: str):
-        """Remove a portfolio and all its positions."""
+        """Remove a portfolio and every trace of it.
+
+        Deletes its rows from every table keyed by portfolio name: the
+        portfolio itself, positions, trades, group memberships, daily
+        portfolio metrics and daily attribution. Other portfolios are
+        untouched, and a portfolio later created under the same name starts
+        empty. Irreversible; there is no backup.
+        """
         portfolios_df = pd.read_parquet(self._portfolios_path())
         portfolios_df[portfolios_df["name"] != name].to_parquet(self._portfolios_path(), index=False)
 
-        positions_df = pd.read_parquet(self._positions_path())
-        positions_df[positions_df["portfolio_name"] != name].to_parquet(self._positions_path(), index=False)
+        for path in (
+            self._positions_path(),
+            self._trades_path(),
+            self._portfolio_groups_path(),
+            self._daily_portfolio_metrics_path(),
+            self._daily_attribution_path(),
+        ):
+            df = pd.read_parquet(path)
+            df[df["portfolio_name"] != name].to_parquet(path, index=False)
 
     # ── Trades ─────────────────────────────────────────────────────────────────
 

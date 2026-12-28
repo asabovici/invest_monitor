@@ -102,3 +102,19 @@ def test_update_positions_unknown_ticker_returns_400(client: TestClient, headers
     )
     assert r.status_code == 400
     assert "Unknown ticker(s): NOPE" in r.json()["detail"]
+
+
+def test_awkward_name_round_trips_through_encoded_paths(client: TestClient, headers) -> None:
+    from urllib.parse import quote
+    name = "A&B 100% #1?"
+    assert client.post("/portfolios", json={"name": name}, headers=headers).status_code == 201
+    encoded = quote(name, safe="")
+    assert client.get(f"/portfolios/{encoded}", headers=headers).json()["name"] == name
+    assert client.delete(f"/portfolios/{encoded}", headers=headers).status_code == 204
+    assert client.get(f"/portfolios/{encoded}", headers=headers).status_code == 404
+
+
+def test_create_rejects_slash_in_name_with_400(client: TestClient, headers) -> None:
+    r = client.post("/portfolios", json={"name": "a/b"}, headers=headers)
+    assert r.status_code == 400
+    assert "cannot contain" in r.json()["detail"]

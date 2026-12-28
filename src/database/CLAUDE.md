@@ -39,7 +39,7 @@ on first call via `_init_store`):
 | `save_portfolio(portfolio)` | Upsert portfolio metadata + **replace** all its positions | Replace semantics |
 | `list_portfolios()` | DuckDB query, newest-first by `created_at` | — |
 | `get_portfolio(name)` | DuckDB join positions + assets + constituents → domain `Portfolio` | Raises `ValueError` if missing |
-| `delete_portfolio(name)` | Drop the row + drop its positions | Silent no-op if missing |
+| `delete_portfolio(name)` | Drop the portfolio and its rows in positions, trades, group memberships, daily portfolio metrics and daily attribution | Silent no-op if missing; irreversible |
 | `record_trade(...)` | Append to `trades.parquet` + apply BUY/SELL with average-cost blending | — |
 | `update_positions_direct(...)` | Replace positions without going through trades | Last-write-wins |
 | `save_prices(ticker, df)` | Merge new dates into `prices/{ticker}.parquet`, last-write wins per date | — |
@@ -73,7 +73,9 @@ on first call via `_init_store`):
   inception; its `start_date` and `full` arguments no longer truncate the
   window. If you add another column that accumulates, it belongs in a
   replace-scoped frame too.
-- **Trade ledger is append-only.** Trades never get deleted. The
+- **Trade ledger is append-only.** Trades never get deleted, with one
+  exception: `delete_portfolio` removes that portfolio's trades with it, so
+  a portfolio re-created under the same name starts with no history. The
   positions table is *derived* from the ledger by `record_trade`'s
   applier — never edit positions directly when trades exist for the
   portfolio, or the next `AttributionEngine.refresh` (v2 trade replay)

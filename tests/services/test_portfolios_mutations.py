@@ -236,3 +236,95 @@ def test_put_positions_matches_ticker_case_insensitively(tmp_path) -> None:
     _seed_asset(d, "AAPL", asset_type=AssetType.STOCK)
     detail = _put(d, "P", PositionInput(ticker="aapl", quantity=2, cost_basis_per_share=10.0))
     assert [p.ticker for p in detail.positions] == ["AAPL"]
+
+
+# ── portfolio names ──────────────────────────────────────────────────────────
+
+from datetime import date
+from urllib.parse import quote
+
+from src.services.schemas.trade import RecordTradeRequest
+from src.services.trades import list_trades, record_trade
+
+
+@pytest.mark.parametrize("bad", ["a/b", "a\\b", "line\nbreak", "tab\there", "nul\x00x"])
+def test_create_rejects_slash_backslash_and_control_characters(tmp_path, bad) -> None:
+    with pytest.raises(ValueError, match="cannot contain"):
+        create_portfolio(str(tmp_path), bad)
+    assert list_portfolio_names(str(tmp_path)) == []
+
+
+def test_create_rejects_names_over_64_characters(tmp_path) -> None:
+    with pytest.raises(ValueError, match="limited to 64 characters"):
+        create_portfolio(str(tmp_path), "x" * 65)
+    create_portfolio(str(tmp_path), "y" * 64)  # the limit itself is fine
+
+
+@pytest.mark.parametrize("name", ["A&B 100% #1?", "Retirement 2040", "naïve café ☕"])
+def test_create_accepts_awkward_but_safe_names(tmp_path, name) -> None:
+    create_portfolio(str(tmp_path), name)
+    assert get_portfolio(str(tmp_path), name).name == name
+
+
+def test_csv_import_applies_the_same_name_rules(tmp_path) -> None:
+    with pytest.raises(ValueError, match="cannot contain"):
+        load_portfolio_from_csv(str(tmp_path), "a/b", "ticker,quantity,cost_basis\nAAPL,1,1\n")
+
+
+# ── delete removes every trace ───────────────────────────────────────────────
+
+
+def _populate(d: str, name: str) -> None:
+    """One row for ``name`` in each of the six per-portfolio tables."""
+    create_portfolio(d, name)
+    db = _get_db(d)
+    record_trade(d, RecordTradeRequest(
+        portfolio_name=name, ticker="VTI", side="BUY", quantity=2, trade_price=10.0,
+        trade_date=date(2024, 1, 2),
+    ))
+    if "G" not in db.list_groups():
+        db.create_group("G")
+    db.add_to_group("G", name)
+    db.save_daily_portfolio_metrics(pd.DataFrame([{
+        "date": pd.Timestamp("2024-01-02"), "portfolio_name": name, "total_value": 20.0,
+        "daily_return": 0.0, "cum_return": 0.0, "rolling_vol_21d": 0.0,
+        "drawdown": 0.0, "max_drawdown": 0.0,
+    }]))
+    db.save_daily_attribution(pd.DataFrame([{
+        "date": pd.Timestamp("2024-01-02"), "portfolio_name": name, "ticker": "VTI",
+        "weight": 1.0, "position_return": 0.0, "contribution_to_return": 0.0,
+        "asset_type": "Stock", "sector": "",
+    }]))
+
+
+def _rows_for(d: str, name: str) -> dict[str, int]:
+    db = _get_db(d)
+    positions = pd.read_parquet(db._positions_path())
+    return {
+        "portfolio": int(name in db.list_portfolios()),
+        "positions": int((positions["portfolio_name"] == name).sum()),
+        "trades": len(db.list_trades(portfolio_name=name)),
+        "groups": len(db.get_groups_for_portfolio(name)),
+        "metrics": len(db.get_daily_portfolio_metrics(portfolio_name=name)),
+        "attribution": len(db.get_daily_attribution(portfolio_name=name)),
+    }
+
+
+def test_delete_removes_every_trace_of_the_portfolio(tmp_path) -> None:
+    d = str(tmp_path)
+    _populate(d, "P1")
+    _populate(d, "P2")
+    assert _rows_for(d, "P1") == {"portfolio": 1, "positions": 1, "trades": 1, "groups": 1, "metrics": 1, "attribution": 1}
+    delete_portfolio(d, "P1")
+    assert _rows_for(d, "P1") == {"portfolio": 0, "positions": 0, "trades": 0, "groups": 0, "metrics": 0, "attribution": 0}
+    # another portfolio's rows in every table are untouched
+    assert _rows_for(d, "P2") == {"portfolio": 1, "positions": 1, "trades": 1, "groups": 1, "metrics": 1, "attribution": 1}
+
+
+def test_recreated_portfolio_starts_empty(tmp_path) -> None:
+    d = str(tmp_path)
+    _populate(d, "P1")
+    delete_portfolio(d, "P1")
+    create_portfolio(d, "P1")
+    assert list_trades(d, portfolio_name="P1").trades == []
+    assert _rows_for(d, "P1") == {"portfolio": 1, "positions": 0, "trades": 0, "groups": 0, "metrics": 0, "attribution": 0}
