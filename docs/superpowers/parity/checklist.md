@@ -1,7 +1,7 @@
 # Streamlit to Rayfin app: parity checklist
 
-Rows come from the spec's "Screen inventory to deliver". Status after plan 1
-(2026-12-27). `plan N` says which later plan owns the work.
+Rows come from the spec's "Screen inventory to deliver". Status after plan 2b
+(2026-12-28). `plan N` says which later plan owns the work.
 
 ## Verified in plan 2 (Trades)
 
@@ -75,6 +75,35 @@ return was not compared with Streamlit.
 - Firefox and Safari: only Chromium was used.
 - Every portfolio: screens were swept for SCHAB and All only.
 
+## Verified in plan 2b (positions, security master, portfolios)
+
+Run in headless Chromium against a **scratch copy of the demo dataset** (the API
+started from a temp working directory, so the app's "Live" button wrote to the
+copy). The real `data/` and the tracked `data_demo/` were checksummed (name, mtime,
+size) before and after and did not change. 49 checks, all passing:
+
+- Create `A&B 100% #1?`; it is listed with 0 positions and a link to add some. `a/b` and `..` are refused with a readable message; a duplicate is a 409 message.
+- The hash route `#positions?portfolio=A%26B+100%25+%231%3F` scopes to it; it shows "No positions".
+- An unknown ticker reveals name, type and sector fields; leaving the name blank is refused; filling them creates the asset in the security master. A known ticker asks for none of that.
+- Adding a known ticker twice blends the cost (10 @ 100 + 10 @ 200 = 20 @ 150), and a lower-case ticker lands on the same row.
+- Save is disabled until a row changes. Quantity 0 shows "Quantity must be greater than zero" and changes nothing. A double-click on Save sends exactly one PATCH.
+- Delete needs a second click; the asset stays in the security master.
+- Security master: search narrows the list, an income-rate and frequency edit saves and leaves name and sector alone, there is no delete control. A later position add and edit left the asset row byte-identical, and so did the known asset the session started with.
+- Delete portfolio: the confirmation lists what is removed and says it cannot be undone; the button stays disabled for no input, a wrong name and a different case, and enables on the exact name. Deleting the current scope resets it to All. The API then returns 404.
+- Re-creating the same name gives an empty portfolio with no trades (a trade had been recorded before the delete), and the Trades screen shows "No trades yet".
+- No horizontal page overflow at 400 px on Positions, Security master and Portfolios; no page errors.
+
+Found and fixed along the way: a ticker or portfolio name of `..` made
+`DELETE /portfolios/P/positions/..` reach the server as `DELETE /portfolios/P` (a
+browser resolves the dots in the URL), which would have deleted the whole portfolio.
+Dot-only tickers and portfolio names are now refused by the server, CSV import
+refuses unsafe tickers before writing, and the client builds every path segment
+with `seg()`.
+
+Known gaps in plan 2b: the sidebar does not refetch after a position add or delete on
+the Positions screen (only after a portfolio create or delete), so adding the first
+position to an empty portfolio shows it in the sidebar after a reload.
+
 ## Checklist
 
 | Feature | Streamlit | New app | Status |
@@ -82,11 +111,11 @@ return was not compared with Streamlit.
 | Dataset switch (live/demo) | app.py:441-471 | rail "Dataset" | ported, verified (seed/reset: todo, plan 2) |
 | Open saved portfolio | 480-487 | rail "Scope" | ported, verified |
 | Import portfolio from CSV | 489-499 | none | todo (plan 2; API exists) |
-| New empty portfolio | 501-520 | none | todo (plan 2; API exists) |
+| New empty portfolio | 501-520 | `views/Portfolios.tsx` | ported, verified (plan 2b); a name with `/` or `\`, or `.`/`..`, or over 64 characters, is refused |
 | Groups: create, members, delete | 522-588 | none | todo (plan 2; API exists) |
 | Refresh metrics | 590-611 | none | todo (plan 3; API exists) |
 | Collect prices | 623-637 | none | todo (plan 3; API exists) |
-| Delete portfolio | 639-648 | none | todo (plan 2; API exists) |
+| Delete portfolio | 639-648 | `views/Portfolios.tsx` | ported, verified (plan 2b); **behaviour change:** it also deletes the portfolio's trades, group memberships, daily metrics and attribution, behind a typed-name confirmation |
 | Group filter and combined view | 661-799 | none | todo (plan 2; needs API) |
 | Dashboard KPIs and summary | 800-989 | Dashboard | ported, verified (totals) |
 | Aggregate exposure | 819-931 | Exposure | ported; look-through toggle not compared |
@@ -105,7 +134,7 @@ return was not compared with Streamlit.
 | Risk tab | 2694-2784 | Risk | ported; VaR and volatility differ from Streamlit (see above) |
 | Sector Stress tab | 2785-2953 | Stress | ported; refresh betas todo |
 | Income tab | 2954-3038 | Income | ported |
-| Positions tab (edit, delete, add) | 3039-3152 | none | todo (plan 2; add needs API) |
-| Security Master tab | 3153-3257 | none | todo (plan 2; needs API) |
+| Positions tab (edit, delete, add) | 3039-3152 | `views/Positions.tsx` | ported, verified (plan 2b); **behaviour change:** `PUT /portfolios/{name}/positions` writes positions only, and an unknown ticker is a 400 (Streamlit's Save positions only sends known tickers, so it is unaffected) |
+| Security Master tab | 3153-3257 | `views/SecurityMaster.tsx` | ported, verified (plan 2b); no delete, as in Streamlit |
 | Trades tab (record, history) | 3258-3374 | `views/Trades.tsx` | ported, verified (plan 2); corrections still todo |
 | Look-through tab (holdings upload, profiles) | 3375-3655 | none | todo (plan 2; needs API) |

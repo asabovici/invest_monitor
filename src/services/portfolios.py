@@ -6,18 +6,24 @@ API_REFACTOR_PLAN.md §5.
 
 from __future__ import annotations
 
+import io
 import tempfile
 from pathlib import Path
+
+import pandas as pd
 
 from src.services.schemas.portfolio import (
     LoadCsvRequest,
     PortfolioDetail,
     PortfolioSummary,
+    AddPositionRequest,
     PositionInput,
+    UpdatePositionRequest,
     PositionView,
 )
 from src.data.ingestion import Ingester
 from src.services._db import _get_db
+from src.services.tickers import is_valid_ticker, stored_ticker
 from src.models import Asset, AssetType, Portfolio, Position
 
 
@@ -80,15 +86,38 @@ def _detail_from_portfolio(portfolio: Portfolio) -> PortfolioDetail:
 # ── Mutations ──────────────────────────────────────────────────────────────────
 
 
-def create_portfolio(data_dir: str, name: str) -> PortfolioDetail:
-    """Create an empty portfolio.
+_MAX_NAME_LENGTH = 64
 
-    Raises:
-        ValueError: ``name`` is empty or a portfolio with that name already exists.
+
+def _clean_name(name: str | None) -> str:
+    """Strip and validate a new portfolio name.
+
+    A name ends up in URL paths (``/portfolios/{name}``) and in the hash route,
+    so a ``/`` or ``\\`` would make it unreachable, ``.`` and ``..`` would be
+    resolved by the browser as path steps (``DELETE /portfolios/..`` is
+    ``DELETE /``), and control characters are never intended. Everything else, including spaces, ``&``, ``%``, ``#``
+    and ``?``, is fine because clients percent-encode it.
     """
     name = (name or "").strip()
     if not name:
         raise ValueError("Portfolio name is required.")
+    if name in (".", ".."):
+        raise ValueError("Portfolio name cannot be . or .. (a URL resolves them as path steps).")
+    if any(c in "/\\" or ord(c) < 32 or ord(c) == 127 for c in name):
+        raise ValueError("Portfolio name cannot contain / or \\ or control characters.")
+    if len(name) > _MAX_NAME_LENGTH:
+        raise ValueError(f"Portfolio name is limited to {_MAX_NAME_LENGTH} characters.")
+    return name
+
+
+def create_portfolio(data_dir: str, name: str) -> PortfolioDetail:
+    """Create an empty portfolio.
+
+    Raises:
+        ValueError: ``name`` is empty, contains ``/``, ``\\`` or a control character,
+            is over 64 characters, or a portfolio with that name already exists.
+    """
+    name = _clean_name(name)
     db = _get_db(data_dir)
     if name in db.list_portfolios():
         raise ValueError(f"Portfolio '{name}' already exists.")
@@ -108,6 +137,33 @@ def delete_portfolio(data_dir: str, name: str) -> None:
     db.delete_portfolio(name)
 
 
+def _check_csv_tickers(csv_text: str) -> None:
+    """Refuse a CSV whose tickers could not be stored safely, before anything is written.
+
+    The ingester stores ``Ticker`` as given, and a ticker becomes a file name and
+    a URL path segment; one made only of dots would let a browser turn
+    ``DELETE /portfolios/P/positions/..`` into ``DELETE /portfolios/P``. Same
+    rule as every other way a ticker enters (``src.services.tickers``).
+    """
+    try:
+        frame = pd.read_csv(io.StringIO(csv_text), dtype=str)
+    except (pd.errors.ParserError, pd.errors.EmptyDataError):
+        return  # not a CSV at all: the ingester reports it
+    values: list[str] = []
+    if "Ticker" in frame.columns:
+        values += frame["Ticker"].dropna().tolist()
+    if "ConstituentTickers" in frame.columns:
+        for cell in frame["ConstituentTickers"].dropna():
+            values += [t.strip() for t in str(cell).split(",") if t.strip()]
+    bad = sorted({v for v in values if not is_valid_ticker(v)})
+    if bad:
+        shown = ", ".join(repr(v) for v in bad[:5])
+        raise ValueError(
+            f"Invalid ticker(s) in CSV: {shown}. A ticker may use letters, digits and "
+            "^ = . _ - only (up to 32 characters) and cannot be only dots."
+        )
+
+
 def load_portfolio_from_csv(
     data_dir: str, name: str, csv_text: str
 ) -> PortfolioDetail:
@@ -118,13 +174,12 @@ def load_portfolio_from_csv(
     ``Ingester`` behaviour).
 
     Raises:
-        ValueError: ``name`` or ``csv_text`` is empty.
+        ValueError: ``name`` or ``csv_text`` is empty, or a ticker is invalid.
     """
-    name = (name or "").strip()
-    if not name:
-        raise ValueError("Portfolio name is required.")
+    name = _clean_name(name)
     if not (csv_text or "").strip():
         raise ValueError("csv_text is empty.")
+    _check_csv_tickers(csv_text)
 
     db = _get_db(data_dir)
     with tempfile.NamedTemporaryFile(
@@ -144,39 +199,139 @@ def update_positions(
 ) -> PortfolioDetail:
     """Replace all positions for ``name`` with ``positions`` (PUT semantics).
 
-    For each position, the corresponding asset row is upserted before the
-    position is saved so the assets table stays in sync. An empty list
-    clears the portfolio.
+    Touches position data only. The assets table is never written, so an
+    asset's name, type, sector, currency, income rate, payment frequency and
+    constituents are exactly as the security master has them, and the
+    payload's ``asset_type``/``name``/``sector``/``currency`` are ignored.
+    Tickers are matched case-insensitively, including against a lower-case
+    ticker already stored. An empty list clears the portfolio.
 
     Raises:
-        ValueError: ``name`` does not exist in ``data_dir``, or an
-            ``asset_type`` value is not a member of ``AssetType``.
+        ValueError: ``name`` does not exist in ``data_dir``, a ticker is not
+            in the security master, or a ticker is listed twice (nothing is
+            written in any of those cases).
     """
     db = _get_db(data_dir)
     if name not in db.list_portfolios():
         raise ValueError(f"Portfolio '{name}' does not exist.")
 
-    rebuilt_positions: list[Position] = []
+    assets = db.get_all_assets()
+    stored = {} if assets.empty else assets.set_index("ticker").to_dict("index")
+
+    resolved: list[tuple[str, PositionInput]] = []
+    unknown: list[str] = []
     for p in positions:
-        try:
-            asset_type = AssetType(p.asset_type)
-        except ValueError as exc:
-            raise ValueError(
-                f"Invalid asset_type '{p.asset_type}' for ticker '{p.ticker}'."
-            ) from exc
-        asset = Asset(
-            ticker=p.ticker,
-            asset_type=asset_type,
-            name=p.name or p.ticker,
-            sector=p.sector,
-            currency=p.currency,
+        ticker = stored_ticker(stored, p.ticker)
+        if ticker not in stored:
+            unknown.append(ticker)
+        resolved.append((ticker, p))
+    if unknown:
+        raise ValueError(
+            f"Unknown ticker(s): {', '.join(sorted(set(unknown)))}. "
+            "Add them to the security master first."
         )
-        db.add_asset(asset)
+
+    seen = [t for t, _ in resolved]
+    repeated = sorted({t for t in seen if seen.count(t) > 1})
+    if repeated:
+        raise ValueError(
+            f"Ticker(s) listed more than once: {', '.join(repeated)}. "
+            "Send each position once."
+        )
+
+    rebuilt_positions: list[Position] = []
+    for ticker, p in resolved:
+        row = stored[ticker]
+        asset = Asset(
+            ticker=ticker,
+            asset_type=AssetType(row["asset_type"]),
+            name=row.get("name") or ticker,
+            sector=row.get("sector") or "",
+            currency=row.get("currency") or "USD",
+        )
         rebuilt_positions.append(
             Position(asset=asset, quantity=p.quantity, cost_basis=p.cost_basis_per_share)
         )
 
     db.save_portfolio(Portfolio(name=name, positions=rebuilt_positions))
+    return _detail_from_portfolio(db.get_portfolio(name))
+
+
+
+def _held_ticker(db, name: str, ticker: str) -> str:
+    """The stored spelling of a held ticker, matching case-insensitively."""
+    held = {p.asset.ticker for p in db.get_portfolio(name).positions}
+    found = stored_ticker(held, ticker)
+    if found in held:
+        return found
+    raise ValueError(f"Position '{ticker.upper()}' does not exist in portfolio '{name}'.")
+
+
+def add_position(data_dir: str, name: str, body: AddPositionRequest) -> PortfolioDetail:
+    """Add shares of one ticker to a portfolio, blending the average cost.
+
+    Records no trade. A ticker already in the security master is used as it
+    is: ``body``'s asset fields are ignored and the asset row is untouched.
+    An unknown ticker needs ``name`` and ``asset_type`` and is created.
+
+    Raises:
+        ValueError: the portfolio does not exist, the ticker is unknown and
+            ``name``/``asset_type`` are missing, or ``asset_type`` is invalid.
+    """
+    db = _get_db(data_dir)
+    if name not in db.list_portfolios():
+        raise ValueError(f"Portfolio '{name}' does not exist.")
+
+    assets = db.get_all_assets()
+    known = set() if assets.empty else set(assets["ticker"])
+    ticker = stored_ticker(known, body.ticker)
+    if ticker not in known:
+        if not body.name or not body.asset_type:
+            raise ValueError(
+                f"Unknown ticker {ticker}: give a name and asset_type to add it to the security master."
+            )
+        try:
+            asset_type = AssetType(body.asset_type)
+        except ValueError as exc:
+            raise ValueError(f"Invalid asset_type '{body.asset_type}' for ticker '{ticker}'.") from exc
+        db.add_asset(Asset(
+            ticker=ticker, asset_type=asset_type, name=body.name,
+            sector=body.sector or "", currency=body.currency or "USD",
+        ))
+    db.add_to_position(name, ticker, body.quantity, body.cost_basis_per_share)
+    return _detail_from_portfolio(db.get_portfolio(name))
+
+
+def update_position(
+    data_dir: str, name: str, ticker: str, body: UpdatePositionRequest
+) -> PortfolioDetail:
+    """Change one position's quantity and/or cost basis per share.
+
+    Touches that position row only: no trade is recorded and no asset is
+    written. Raises ``ValueError`` if the portfolio or the position does not exist.
+    """
+    db = _get_db(data_dir)
+    if name not in db.list_portfolios():
+        raise ValueError(f"Portfolio '{name}' does not exist.")
+    held = _held_ticker(db, name, ticker)
+    qty, cost = db.get_position(name, held)  # type: ignore[misc]  # held was just found
+    db.set_position(
+        name, held,
+        qty if body.quantity is None else body.quantity,
+        cost if body.cost_basis_per_share is None else body.cost_basis_per_share,
+    )
+    return _detail_from_portfolio(db.get_portfolio(name))
+
+
+def delete_position(data_dir: str, name: str, ticker: str) -> PortfolioDetail:
+    """Remove one position. The asset stays in the security master.
+
+    Raises ``ValueError`` if the portfolio or the position does not exist.
+    """
+    db = _get_db(data_dir)
+    if name not in db.list_portfolios():
+        raise ValueError(f"Portfolio '{name}' does not exist.")
+    db.set_position(name, _held_ticker(db, name, ticker), 0.0, 0.0)
     return _detail_from_portfolio(db.get_portfolio(name))
 
 
@@ -188,4 +343,7 @@ __all__ = [
     "delete_portfolio",
     "load_portfolio_from_csv",
     "update_positions",
+    "add_position",
+    "update_position",
+    "delete_position",
 ]

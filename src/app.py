@@ -636,7 +636,14 @@ with st.sidebar:
                 st.success(f"Prices updated for {len(result.tickers_collected)} ticker(s)!")
 
         st.markdown("---")
-        if st.button("Delete portfolio", type="secondary"):
+        # Deleting removes the portfolio's trade history, group memberships and
+        # stored metrics too, with no backup, so it needs a deliberate second step.
+        confirm_delete = st.checkbox(
+            f"I understand this permanently deletes **{p.name}** with its positions, "
+            "trade history, group memberships and stored metrics. It cannot be undone.",
+            key=f"confirm_delete_{p.name}",
+        )
+        if st.button("Delete portfolio", type="secondary", disabled=not confirm_delete):
             try:
                 service_delete_portfolio(_active_data_dir(), p.name)
             except ValueError as exc:

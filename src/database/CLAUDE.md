@@ -39,9 +39,10 @@ on first call via `_init_store`):
 | `save_portfolio(portfolio)` | Upsert portfolio metadata + **replace** all its positions | Replace semantics |
 | `list_portfolios()` | DuckDB query, newest-first by `created_at` | — |
 | `get_portfolio(name)` | DuckDB join positions + assets + constituents → domain `Portfolio` | Raises `ValueError` if missing |
-| `delete_portfolio(name)` | Drop the row + drop its positions | Silent no-op if missing |
+| `delete_portfolio(name)` | Drop the portfolio and its rows in positions, trades, group memberships, daily portfolio metrics and daily attribution | Silent no-op if missing; irreversible |
 | `record_trade(...)` | Append to `trades.parquet` + apply BUY/SELL with average-cost blending | — |
 | `update_positions_direct(...)` | Replace positions without going through trades | Last-write-wins |
+| `get_position` / `set_position` / `add_to_position` | Read, set or blend one position row; no ledger row, no asset write | `set_position` removes the row at quantity ≤ 1e-8 |
 | `save_prices(ticker, df)` | Merge new dates into `prices/{ticker}.parquet`, last-write wins per date | — |
 | `get_historical_prices(tickers, start)` | Join all per-ticker files; **cash-style backfill** for missing tickers | See below |
 | `save_daily_*` / `get_daily_*` | Upsert keyed on `(date, ticker)` / `(date, portfolio_name, ticker)` | — |
@@ -54,10 +55,11 @@ on first call via `_init_store`):
   average-cost blending. CSV ingestion divides total cost by quantity.
   If you store total cost anywhere, you'll double-multiply later.
 - **`save_portfolio` replaces positions entirely.** Treat it like PUT,
-  not PATCH. The atomic upsert overwrites `created_at` on every save —
-  this is why "list_portfolios newest-first" becomes "most recently
-  edited first" in practice. Live with this until we add a separate
-  `updated_at`.
+  not PATCH. It keeps an existing portfolio's `created_at`, so replacing
+  positions never reorders `list_portfolios` (newest created first). It
+  used to overwrite `created_at` on every save, which made the list
+  "most recently edited first"; that was dropped so a position edit changes
+  position data only.
 - **Path-dependent series are replaced whole, never upserted.**
   `daily_portfolio_metrics`, `daily_attribution` and
   `daily_security_metrics` carry running figures (`cum_return`,
@@ -72,7 +74,9 @@ on first call via `_init_store`):
   inception; its `start_date` and `full` arguments no longer truncate the
   window. If you add another column that accumulates, it belongs in a
   replace-scoped frame too.
-- **Trade ledger is append-only.** Trades never get deleted. The
+- **Trade ledger is append-only.** Trades never get deleted, with one
+  exception: `delete_portfolio` removes that portfolio's trades with it, so
+  a portfolio re-created under the same name starts with no history. The
   positions table is *derived* from the ledger by `record_trade`'s
   applier — never edit positions directly when trades exist for the
   portfolio, or the next `AttributionEngine.refresh` (v2 trade replay)

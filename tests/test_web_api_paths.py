@@ -74,3 +74,16 @@ def test_only_api_ts_calls_fetch():
         if path != API_TS and re.search(r"\bfetch\(", path.read_text())
     ]
     assert not offenders, f"{offenders} call fetch() directly; route them through api.ts"
+
+
+def test_path_segments_go_through_seg_not_raw_encodeURIComponent():
+    """`encodeURIComponent('..')` is `..`, which a browser resolves as a path step, so
+    `DELETE /portfolios/P/positions/..` would reach the server as `DELETE /portfolios/P`.
+    Every path segment must go through `seg()`, which refuses `.` and `..`."""
+    source = API_TS.read_text()
+    helper = source.index("const seg = ")
+    body_end = source.index("\n}\n", helper)
+    elsewhere = source[:helper] + source[body_end:]
+    assert "encodeURIComponent(" not in elsewhere, (
+        "api.ts calls encodeURIComponent outside seg(); use seg(value) for path segments"
+    )

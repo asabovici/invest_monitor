@@ -7,18 +7,21 @@ import { Exposure } from './views/Exposure'
 import { Holdings } from './views/Holdings'
 import { Income } from './views/Income'
 import { Performance } from './views/Performance'
+import { Portfolios } from './views/Portfolios'
+import { Positions } from './views/Positions'
 import { Projection } from './views/Projection'
 import { Risk } from './views/Risk'
+import { SecurityMaster } from './views/SecurityMaster'
 import { Stress } from './views/Stress'
 import { Trades } from './views/Trades'
 
 type View =
   | 'dashboard' | 'holdings' | 'performance' | 'attribution'
-  | 'exposure' | 'risk' | 'correlation' | 'stress' | 'projection' | 'income' | 'trades'
+  | 'exposure' | 'risk' | 'correlation' | 'stress' | 'projection' | 'income' | 'trades' | 'positions' | 'securities' | 'portfolios'
 
 const VIEWS: View[] = [
   'dashboard', 'holdings', 'performance', 'attribution', 'exposure', 'risk',
-  'correlation', 'stress', 'projection', 'income', 'trades',
+  'correlation', 'stress', 'projection', 'income', 'trades', 'positions', 'securities', 'portfolios',
 ]
 
 /** `null` means every portfolio — the default, and what the API serves when
@@ -102,13 +105,26 @@ const NAV: { id: View; label: string; icon: ReactNode }[] = [
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
       <path d="M4 8h13M13 4l4 4-4 4" /><path d="M20 16H7M11 12l-4 4 4 4" />
     </svg>) },
+  { id: 'positions', label: 'Positions', icon: (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+      <path d="M4 20h4V10H4zM10 20h4V4h-4zM16 20h4v-7h-4z" />
+    </svg>) },
+  { id: 'securities', label: 'Security master', icon: (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+      <rect x="4" y="3" width="16" height="18" rx="2" /><path d="M8 8h8M8 12h8M8 16h5" />
+    </svg>) },
+  { id: 'portfolios', label: 'Portfolios', icon: (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+      <path d="M3 7h18v12H3zM9 7V5h6v2" /><path d="M3 12h18" />
+    </svg>) },
 ]
 
 const TITLES: Record<View, string> = {
   dashboard: 'Portfolio', holdings: 'Holdings', performance: 'Performance',
   attribution: 'Attribution', exposure: 'Exposure', risk: 'Risk',
   correlation: 'Correlation', stress: 'Stress test', projection: 'Projection', income: 'Income',
-  trades: 'Trades',
+  trades: 'Trades', positions: 'Positions', securities: 'Security master',
+  portfolios: 'Portfolios',
 }
 
 const AllIcon = (
@@ -126,6 +142,8 @@ export default function App() {
   const [route, go] = useHashRoute()
   const [dataDir, setDataDir] = useState('data')
   const [names, setNames] = useState<string[]>([])
+  // Bumped after a portfolio is created or deleted so the rail list is fetched again.
+  const [railTick, setRailTick] = useState(0)
 
   // The rail's list comes from the cheap listing endpoint — no price reads,
   // so populating the selector costs nothing even on a scoped deep link.
@@ -141,13 +159,21 @@ export default function App() {
         ps.filter((p) => p.position_count > 0).map((p) => p.name)))
       .catch(() => live && setNames([]))
     return () => { live = false }
-  }, [dataDir])
+  }, [dataDir, railTick])
 
   // A scope from one dataset rarely names a portfolio in the other, and a
   // stale name is a 404 on every screen. Switching datasets resets to All.
   const switchDataset = (dir: string) => {
     setDataDir(dir)
     if (route.portfolio) go({ view: route.view, portfolio: null })
+  }
+
+  // After a create or delete on the Portfolios screen: refetch the rail, and if
+  // the portfolio just deleted was the current scope, fall back to All (a stale
+  // name would be a 404 on every scoped screen).
+  const portfoliosChanged = (deleted?: string) => {
+    setRailTick((t) => t + 1)
+    if (deleted && deleted === route.portfolio) go({ view: route.view, portfolio: null })
   }
 
   const scope = route.portfolio
@@ -222,6 +248,13 @@ export default function App() {
           <Projection {...props} />
         ) : route.view === 'trades' ? (
           <Trades key={`${dataDir}|${route.portfolio ?? ''}`} {...props} />
+        ) : route.view === 'positions' ? (
+          <Positions key={`${dataDir}|${route.portfolio ?? ''}`} {...props}
+                     onRailChange={() => setRailTick((t) => t + 1)} />
+        ) : route.view === 'securities' ? (
+          <SecurityMaster key={dataDir} dataDir={dataDir} />
+        ) : route.view === 'portfolios' ? (
+          <Portfolios key={dataDir} dataDir={dataDir} onChanged={portfoliosChanged} />
         ) : (
           <Income {...props} />
         )}

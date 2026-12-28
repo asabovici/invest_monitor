@@ -16,6 +16,7 @@ src/api/
 ├── rate_limit.py        # Opt-in token-bucket rate limit (env-var-gated)
 ├── routers/             # One file per resource
 │   ├── agents.py
+│   ├── assets.py
 │   ├── dashboard.py
 │   ├── exposure.py
 │   ├── income.py
@@ -42,7 +43,8 @@ the authoritative list. High-level groupings:
 
 | Prefix | What it covers |
 |---|---|
-| `/portfolios` | List / detail, create / delete / load-csv / update-positions, plus convenience `{name}/groups` and `{name}/trades` reads |
+| `/portfolios` | List / detail, create / delete (delete also removes the portfolio's trades, group memberships and daily metrics; irreversible) / load-csv / update-positions, per-position `POST {name}/positions` (add, blends cost), `PATCH` and `DELETE {name}/positions/{ticker}`, plus convenience `{name}/groups` and `{name}/trades` reads |
+| `/assets` | Security master: list, add (`POST`), edit one asset (`PATCH {ticker}`); no delete |
 | `/prices` | `/latest`, `/history`, `/collect` (long-running) |
 | `/reports/{kind}/{portfolio}` | `risk`, `exposure`, `income`, `correlation`, `attribution` |
 | `/scenarios` | `/stress`, `/mc`, `/regimes` listings; `POST /stress/{portfolio}` runs |
@@ -159,6 +161,41 @@ paths) is unlimited.
   shared backend later.
 - **Test hook:** `src.api.rate_limit.reset_buckets()` clears the store
   for hermetic tests; see `tests/api/test_rate_limit.py`.
+
+### `PUT /portfolios/{name}/positions` writes positions only
+
+It replaces the portfolio's positions and nothing else: the assets table is
+never written, so an asset's income rate, payment frequency, sector and
+constituents survive. Tickers are matched case-insensitively, and a ticker
+that is not in the security master is a 400 ("Unknown ticker(s): ..."), with
+nothing written. Add the asset first. (It used to upsert an asset per
+position, which reset `income_rate` to 0 and dropped fund constituents.)
+
+The per-position routes (`POST`, `PATCH`, `DELETE`) change that one position
+row and nothing else: no trade is recorded and no existing asset is touched.
+That means a position edited here has no ledger behind it, so a later
+back-dated trade in that ticker is refused ("outside the ledger"). `PATCH`
+takes only the fields that change and refuses a quantity of zero (delete the
+position instead). They return the updated `PortfolioDetail`.
+
+### Names and tickers are path segments
+
+A portfolio name and a ticker both appear in URL paths (`/portfolios/{name}`,
+`/portfolios/{name}/positions/{ticker}`, `/assets/{ticker}`) and a ticker is
+also a file name under `prices/`. So both are validated where they enter:
+
+- A ticker matches `[A-Za-z0-9^=._-]{1,32}` and is not made only of dots
+  (`src/services/tickers.py`, the `Ticker` type and `is_valid_ticker`). This
+  covers trades, add-position, assets and CSV import (checked before anything
+  is written).
+- A portfolio name is stripped, non-empty, at most 64 characters, without `/`,
+  `\` or control characters, and not `.` or `..` (`_clean_name` in
+  `src/services/portfolios.py`).
+
+The dots rule matters because a browser resolves `.` and `..` in a URL before
+sending it: `DELETE /portfolios/P/positions/..` reaches the server as
+`DELETE /portfolios/P`, which deletes the whole portfolio. The front end also
+refuses them (`seg()` in `api.ts`).
 
 ### Schemas
 

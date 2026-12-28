@@ -4,8 +4,8 @@ Vite + React + TypeScript SPA, styled after ProjectionLab, talking to the
 FastAPI app in `src/api/`. It lives in a Rayfin project: the React code is
 `web/packages/frontend/`, and `rayfin-local` serves it. Rayfin's data layer,
 functions and auth are **not** used; see `web/RAYFIN_NOTES.md`. It runs **alongside** the Streamlit dashboard —
-Streamlit still owns agent chat, position editing, the security
-master and production jobs, and nothing was removed from it.
+Streamlit still owns agent chat and production
+jobs, and nothing was removed from it.
 
 Install `rayfin-local` first (see `RAYFIN_NOTES.md`), then:
 
@@ -33,6 +33,9 @@ npm run lint
 | `views/Stress.tsx` | `/scenarios/stress/{portfolio}` | Per-portfolio; one scenario at a time |
 | `views/Correlation.tsx` | `/reports/correlation/{portfolio}` | Per-portfolio heatmap + top pairs; flat-price tickers shown n/a |
 | `views/Trades.tsx` | `/trades` | Per-portfolio ledger + record-a-trade form (the only write screen); 4xx messages shown inline |
+| `views/Positions.tsx` | `/portfolios/{name}` + `/assets` | Per-portfolio; edit quantity and cost per share in place, delete (second click), add a position (asks for name/type/sector when the ticker is new). Changes the position only: no trade is recorded |
+| `views/SecurityMaster.tsx` | `/assets` | Global (works under All); search, edit a row (name, type, currency, sector, income rate, payment frequency), add an asset. No delete. Income rate unit shown by type |
+| `views/Portfolios.tsx` | `/portfolios` | Global; every portfolio (empty ones too) with position count and cost, create, delete behind a typed-name confirmation that lists what is removed. A create or delete refetches the sidebar list, and deleting the current scope falls back to All |
 
 Routing is the URL hash, handled by `useHashRoute` in `App.tsx` — so
 screens are deep-linkable and Back works. There is no router library. The
@@ -82,6 +85,14 @@ decides what the rail offers.
   404 (no such portfolio) and 400 (real but empty) reachable on every
   screen, so the "start it with `invest-monitor serve`" hint renders only
   when `status === 0`. Keep that guard when editing an error card.
+- **Build every URL path segment with `seg()` in `api.ts`, never a bare
+  `encodeURIComponent`.** It leaves `.` alone, and a browser resolves `.` and
+  `..` before sending, so `DELETE /portfolios/P/positions/..` reaches the server
+  as `DELETE /portfolios/P` and removes the whole portfolio (`%2e%2e` resolves
+  the same way). `seg()` refuses them, the server refuses dot-only tickers and
+  portfolio names, and `tests/test_web_api_paths.py` fails on a stray
+  `encodeURIComponent`. Helpers that use `seg()` are `async` so the refusal is a
+  rejected promise, not a synchronous throw out of a click handler.
 - **`erasableSyntaxOnly` is on.** No constructor parameter properties
   (`constructor(readonly x: number)`), and React 19 has no global `JSX`
   namespace — import `ReactNode` instead of writing `JSX.Element`.

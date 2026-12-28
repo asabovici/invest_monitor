@@ -32,10 +32,10 @@ class Ingester:
                 tickers = str(row["ConstituentTickers"]).split(",")
                 weights = [float(w) for w in str(row["ConstituentWeights"]).split(",")]
                 for t, w in zip(tickers, weights):
-                    constituents.append(Constituent(ticker=t.strip(), weight=w))
+                    constituents.append(Constituent(ticker=t.strip().upper(), weight=w))
 
             asset = Asset(
-                ticker=row["Ticker"],
+                ticker=str(row["Ticker"]).strip().upper(),
                 name=row["Name"],
                 asset_type=AssetType(row["Type"]),
                 currency=row.get("Currency", "USD"),

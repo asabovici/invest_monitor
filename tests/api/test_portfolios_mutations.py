@@ -4,6 +4,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from src.api.main import app
+from src.models import Asset, AssetType
+from src.services._db import _get_db
 
 
 @pytest.fixture
@@ -66,6 +68,8 @@ def test_load_csv_creates_portfolio(client: TestClient, headers) -> None:
 
 def test_update_positions_replaces(client: TestClient, headers) -> None:
     client.post("/portfolios", json={"name": "Editable"}, headers=headers)
+    _get_db(headers["X-Data-Dir"]).add_asset(
+        Asset(ticker="VTI", name="Vanguard Total Market", asset_type=AssetType.ETF))
     payload = {
         "positions": [
             {
@@ -86,4 +90,105 @@ def test_update_positions_on_missing_returns_404(client: TestClient, headers) ->
         json={"positions": []},
         headers=headers,
     )
+    assert r.status_code == 404
+
+
+def test_update_positions_unknown_ticker_returns_400(client: TestClient, headers) -> None:
+    client.post("/portfolios", json={"name": "Editable"}, headers=headers)
+    r = client.put(
+        "/portfolios/Editable/positions",
+        json={"positions": [{"ticker": "NOPE", "quantity": 1, "cost_basis_per_share": 1.0}]},
+        headers=headers,
+    )
+    assert r.status_code == 400
+    assert "Unknown ticker(s): NOPE" in r.json()["detail"]
+
+
+def test_awkward_name_round_trips_through_encoded_paths(client: TestClient, headers) -> None:
+    from urllib.parse import quote
+    name = "A&B 100% #1?"
+    assert client.post("/portfolios", json={"name": name}, headers=headers).status_code == 201
+    encoded = quote(name, safe="")
+    assert client.get(f"/portfolios/{encoded}", headers=headers).json()["name"] == name
+    assert client.delete(f"/portfolios/{encoded}", headers=headers).status_code == 204
+    assert client.get(f"/portfolios/{encoded}", headers=headers).status_code == 404
+
+
+def test_create_rejects_slash_in_name_with_400(client: TestClient, headers) -> None:
+    r = client.post("/portfolios", json={"name": "a/b"}, headers=headers)
+    assert r.status_code == 400
+    assert "cannot contain" in r.json()["detail"]
+
+
+# ── per-position routes ──────────────────────────────────────────────────────
+
+
+def _seed(headers, ticker="VTI", **kw):
+    kw.setdefault("asset_type", AssetType.ETF)
+    _get_db(headers["X-Data-Dir"]).add_asset(Asset(ticker=ticker, name=ticker, **kw))
+
+
+@pytest.fixture
+def held(client: TestClient, headers) -> str:
+    """Portfolio 'P' holding 10 VTI at 100."""
+    client.post("/portfolios", json={"name": "P"}, headers=headers)
+    _seed(headers)
+    r = client.post("/portfolios/P/positions",
+                    json={"ticker": "VTI", "quantity": 10, "cost_basis_per_share": 100}, headers=headers)
+    assert r.status_code == 201
+    return "P"
+
+
+def test_add_position_returns_201_and_the_portfolio(client: TestClient, headers, held) -> None:
+    r = client.post("/portfolios/P/positions",
+                    json={"ticker": "vti", "quantity": 10, "cost_basis_per_share": 200}, headers=headers)
+    assert r.status_code == 201
+    [p] = r.json()["positions"]
+    assert (p["ticker"], p["quantity"], p["cost_basis_per_share"]) == ("VTI", 20.0, 150.0)
+
+
+def test_add_unknown_ticker_without_name_is_400(client: TestClient, headers, held) -> None:
+    r = client.post("/portfolios/P/positions",
+                    json={"ticker": "NOPE", "quantity": 1, "cost_basis_per_share": 1}, headers=headers)
+    assert r.status_code == 400 and "Unknown ticker NOPE" in r.json()["detail"]
+
+
+def test_patch_position_changes_only_what_is_sent(client: TestClient, headers, held) -> None:
+    r = client.patch("/portfolios/P/positions/vti", json={"quantity": 12}, headers=headers)
+    assert r.status_code == 200
+    [p] = r.json()["positions"]
+    assert (p["quantity"], p["cost_basis_per_share"]) == (12.0, 100.0)
+
+
+@pytest.mark.parametrize("body", ['{}', '{"quantity": 0}', '{"quantity": -1}', '{"cost_basis_per_share": -1}'])
+def test_patch_position_rejects_bad_numbers_with_422(client: TestClient, headers, held, body) -> None:
+    r = client.patch("/portfolios/P/positions/VTI", content=body,
+                     headers={**headers, "Content-Type": "application/json"})
+    assert r.status_code == 422
+
+
+@pytest.mark.parametrize("body", ['{"quantity": NaN}', '{"quantity": Infinity}', '{"cost_basis_per_share": -Infinity}'])
+def test_patch_position_rejects_non_finite_numbers_and_changes_nothing(client: TestClient, headers, held, body) -> None:
+    """A NaN or Infinity body comes back as a 400 ("Out of range float values are not
+    JSON compliant"), not a 422, and nothing is changed. That is observed behaviour;
+    the mechanism is not asserted here."""
+    r = client.patch("/portfolios/P/positions/VTI", content=body,
+                     headers={**headers, "Content-Type": "application/json"})
+    assert r.status_code == 400
+    [p] = client.get("/portfolios/P", headers=headers).json()["positions"]
+    assert (p["quantity"], p["cost_basis_per_share"]) == (10.0, 100.0)
+
+
+def test_delete_position_returns_the_portfolio(client: TestClient, headers, held) -> None:
+    r = client.delete("/portfolios/P/positions/VTI", headers=headers)
+    assert r.status_code == 200 and r.json()["positions"] == []
+
+
+def test_position_routes_are_404_for_unheld_ticker_and_unknown_portfolio(client: TestClient, headers, held) -> None:
+    assert client.patch("/portfolios/P/positions/NOPE", json={"quantity": 1}, headers=headers).status_code == 404
+    assert client.delete("/portfolios/P/positions/NOPE", headers=headers).status_code == 404
+    assert client.patch("/portfolios/zzz/positions/VTI", json={"quantity": 1}, headers=headers).status_code == 404
+    assert client.delete("/portfolios/zzz/positions/VTI", headers=headers).status_code == 404
+    r = client.post("/portfolios/zzz/positions",
+                    json={"ticker": "VTI", "quantity": 1, "cost_basis_per_share": 1}, headers=headers)
     assert r.status_code == 404

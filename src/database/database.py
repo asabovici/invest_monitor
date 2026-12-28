@@ -162,10 +162,14 @@ class Database:
         """Upsert a portfolio and replace all its positions."""
         # Upsert portfolio metadata
         portfolios_df = pd.read_parquet(self._portfolios_path())
+        # Keep the original created_at: it orders the portfolio list, and
+        # replacing positions must not make a portfolio look newly created.
+        previous = portfolios_df.loc[portfolios_df["name"] == portfolio.name, "created_at"]
+        created_at = previous.iloc[0] if not previous.empty else pd.Timestamp.now().isoformat()
         portfolios_df = portfolios_df[portfolios_df["name"] != portfolio.name]
         new_portfolio = pd.DataFrame([{
             "name": portfolio.name,
-            "created_at": pd.Timestamp.now().isoformat(),
+            "created_at": created_at,
         }])
         pd.concat([portfolios_df, new_portfolio], ignore_index=True).to_parquet(
             self._portfolios_path(), index=False
@@ -268,12 +272,30 @@ class Database:
         return Portfolio(name=name, positions=positions)
 
     def delete_portfolio(self, name: str):
-        """Remove a portfolio and all its positions."""
+        """Remove a portfolio and every trace of it.
+
+        Deletes its rows from every table keyed by portfolio name: the
+        portfolio itself, positions, trades, group memberships, daily
+        portfolio metrics and daily attribution. Other portfolios are
+        untouched, and a portfolio later created under the same name starts
+        empty. Irreversible; there is no backup.
+        """
+        # The portfolio row goes LAST. If a write fails partway, the portfolio is
+        # still listed, so the delete can be retried; removing it first would
+        # leave its trades behind for a later portfolio of the same name to
+        # inherit, with nothing left to retry against.
+        for path in (
+            self._positions_path(),
+            self._trades_path(),
+            self._portfolio_groups_path(),
+            self._daily_portfolio_metrics_path(),
+            self._daily_attribution_path(),
+        ):
+            df = pd.read_parquet(path)
+            df[df["portfolio_name"] != name].to_parquet(path, index=False)
+
         portfolios_df = pd.read_parquet(self._portfolios_path())
         portfolios_df[portfolios_df["name"] != name].to_parquet(self._portfolios_path(), index=False)
-
-        positions_df = pd.read_parquet(self._positions_path())
-        positions_df[positions_df["portfolio_name"] != name].to_parquet(self._positions_path(), index=False)
 
     # ── Trades ─────────────────────────────────────────────────────────────────
 
@@ -425,6 +447,24 @@ class Database:
         if side == "SELL" and qty <= 0:
             return
         self._set_position(portfolio_name, ticker, *self._apply_one(qty, cost, side, quantity, trade_price))
+
+    def get_position(self, portfolio_name: str, ticker: str) -> tuple[float, float] | None:
+        """``(quantity, cost basis per share)`` of one position, or ``None`` if not held."""
+        qty, cost = self._stored_position(portfolio_name, ticker)
+        return None if qty <= 1e-8 else (qty, cost)
+
+    def set_position(self, portfolio_name: str, ticker: str, quantity: float, cost_basis: float) -> None:
+        """Set one position exactly. A quantity at or below 1e-8 removes it.
+
+        Writes the positions table only: no trade is recorded and no asset is
+        touched.
+        """
+        self._set_position(portfolio_name, ticker, quantity, cost_basis)
+
+    def add_to_position(self, portfolio_name: str, ticker: str, quantity: float, cost_basis: float) -> None:
+        """Add shares to a position, blending the average cost (a BUY without a ledger row)."""
+        qty, cost = self._stored_position(portfolio_name, ticker)
+        self._set_position(portfolio_name, ticker, *self._apply_one(qty, cost, "BUY", quantity, cost_basis))
 
     def update_positions_direct(self, portfolio_name: str, rows: list[dict]) -> None:
         """Replace positions for a portfolio with the given rows.

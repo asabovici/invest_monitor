@@ -9,7 +9,7 @@ from the wire shape, split into ``PortfolioInternal`` vs
 
 from __future__ import annotations
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from src.services.tickers import Ticker
 
@@ -53,12 +53,11 @@ class PositionInput(BaseModel):
     ``cost_basis_per_share`` matches the storage convention — never pass
     total cost.
 
-    Asset-side fields (``asset_type``, ``name``, ``sector``, ``currency``)
-    are used to upsert the row in the assets table before the position is
-    saved. If the asset already exists, repeat-supplied values overwrite
-    the stored metadata (idempotent upsert).
-
-    ``asset_type`` accepts any value of ``src.models.AssetType``
+    The asset-side fields (``asset_type``, ``name``, ``sector``, ``currency``)
+    are **ignored** by ``PUT /portfolios/{name}/positions``: that endpoint
+    writes position data only, and every ticker must already be in the
+    security master. They are still accepted so existing clients validate.
+    ``asset_type`` takes any value of ``src.models.AssetType``
     (``Stock``, ``Bond``, ``ETF``, ``Fund``, ``Cash``, ``CD``, ``Crypto``).
     """
 
@@ -69,6 +68,41 @@ class PositionInput(BaseModel):
     name: str | None = None
     sector: str | None = None
     currency: str = "USD"
+
+
+class AddPositionRequest(BaseModel):
+    """Body for ``POST /portfolios/{name}/positions``: add shares to one position.
+
+    A ticker already held is blended into its average cost (no trade is
+    recorded). A ticker not yet in the security master needs ``name`` and
+    ``asset_type`` so the asset can be created; for a known ticker the asset
+    fields are ignored and the stored asset is left exactly as it is.
+    """
+
+    ticker: Ticker
+    quantity: float = Field(..., gt=0, allow_inf_nan=False)
+    cost_basis_per_share: float = Field(..., ge=0, allow_inf_nan=False)
+    name: str | None = None
+    asset_type: str | None = None
+    sector: str | None = None
+    currency: str | None = None
+
+
+class UpdatePositionRequest(BaseModel):
+    """Body for ``PATCH /portfolios/{name}/positions/{ticker}``.
+
+    Send only what changes. A quantity of zero is refused; delete the
+    position instead.
+    """
+
+    quantity: float | None = Field(None, gt=0, allow_inf_nan=False)
+    cost_basis_per_share: float | None = Field(None, ge=0, allow_inf_nan=False)
+
+    @model_validator(mode="after")
+    def _something_to_change(self) -> "UpdatePositionRequest":
+        if self.quantity is None and self.cost_basis_per_share is None:
+            raise ValueError("send quantity, cost_basis_per_share, or both")
+        return self
 
 
 class CreatePortfolioRequest(BaseModel):
