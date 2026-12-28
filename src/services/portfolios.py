@@ -13,7 +13,9 @@ from src.services.schemas.portfolio import (
     LoadCsvRequest,
     PortfolioDetail,
     PortfolioSummary,
+    AddPositionRequest,
     PositionInput,
+    UpdatePositionRequest,
     PositionView,
 )
 from src.data.ingestion import Ingester
@@ -210,6 +212,83 @@ def update_positions(
     return _detail_from_portfolio(db.get_portfolio(name))
 
 
+
+def _held_ticker(db, name: str, ticker: str) -> str:
+    """The stored spelling of a held ticker, matching case-insensitively."""
+    for candidate in (ticker, ticker.upper()):
+        if db.get_position(name, candidate) is not None:
+            return candidate
+    raise ValueError(f"Position '{ticker.upper()}' does not exist in portfolio '{name}'.")
+
+
+def add_position(data_dir: str, name: str, body: AddPositionRequest) -> PortfolioDetail:
+    """Add shares of one ticker to a portfolio, blending the average cost.
+
+    Records no trade. A ticker already in the security master is used as it
+    is: ``body``'s asset fields are ignored and the asset row is untouched.
+    An unknown ticker needs ``name`` and ``asset_type`` and is created.
+
+    Raises:
+        ValueError: the portfolio does not exist, the ticker is unknown and
+            ``name``/``asset_type`` are missing, or ``asset_type`` is invalid.
+    """
+    db = _get_db(data_dir)
+    if name not in db.list_portfolios():
+        raise ValueError(f"Portfolio '{name}' does not exist.")
+
+    assets = db.get_all_assets()
+    known = set() if assets.empty else set(assets["ticker"])
+    ticker = body.ticker if body.ticker in known else body.ticker.upper()
+    if ticker not in known:
+        if not body.name or not body.asset_type:
+            raise ValueError(
+                f"Unknown ticker {ticker}: give a name and asset_type to add it to the security master."
+            )
+        try:
+            asset_type = AssetType(body.asset_type)
+        except ValueError as exc:
+            raise ValueError(f"Invalid asset_type '{body.asset_type}' for ticker '{ticker}'.") from exc
+        db.add_asset(Asset(
+            ticker=ticker, asset_type=asset_type, name=body.name,
+            sector=body.sector or "", currency=body.currency or "USD",
+        ))
+    db.add_to_position(name, ticker, body.quantity, body.cost_basis_per_share)
+    return _detail_from_portfolio(db.get_portfolio(name))
+
+
+def update_position(
+    data_dir: str, name: str, ticker: str, body: UpdatePositionRequest
+) -> PortfolioDetail:
+    """Change one position's quantity and/or cost basis per share.
+
+    Touches that position row only: no trade is recorded and no asset is
+    written. Raises ``ValueError`` if the portfolio or the position does not exist.
+    """
+    db = _get_db(data_dir)
+    if name not in db.list_portfolios():
+        raise ValueError(f"Portfolio '{name}' does not exist.")
+    held = _held_ticker(db, name, ticker)
+    qty, cost = db.get_position(name, held)  # type: ignore[misc]  # held was just found
+    db.set_position(
+        name, held,
+        qty if body.quantity is None else body.quantity,
+        cost if body.cost_basis_per_share is None else body.cost_basis_per_share,
+    )
+    return _detail_from_portfolio(db.get_portfolio(name))
+
+
+def delete_position(data_dir: str, name: str, ticker: str) -> PortfolioDetail:
+    """Remove one position. The asset stays in the security master.
+
+    Raises ``ValueError`` if the portfolio or the position does not exist.
+    """
+    db = _get_db(data_dir)
+    if name not in db.list_portfolios():
+        raise ValueError(f"Portfolio '{name}' does not exist.")
+    db.set_position(name, _held_ticker(db, name, ticker), 0.0, 0.0)
+    return _detail_from_portfolio(db.get_portfolio(name))
+
+
 __all__ = [
     "list_portfolio_names",
     "list_portfolios",
@@ -218,4 +297,7 @@ __all__ = [
     "delete_portfolio",
     "load_portfolio_from_csv",
     "update_positions",
+    "add_position",
+    "update_position",
+    "delete_position",
 ]

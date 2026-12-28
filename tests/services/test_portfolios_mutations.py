@@ -328,3 +328,124 @@ def test_recreated_portfolio_starts_empty(tmp_path) -> None:
     create_portfolio(d, "P1")
     assert list_trades(d, portfolio_name="P1").trades == []
     assert _rows_for(d, "P1") == {"portfolio": 1, "positions": 0, "trades": 0, "groups": 0, "metrics": 0, "attribution": 0}
+
+
+# ── per-position add / edit / delete ─────────────────────────────────────────
+
+from src.services.portfolios import add_position, delete_position, update_position
+from src.services.schemas.portfolio import AddPositionRequest, UpdatePositionRequest
+
+
+def _pos(d: str, name: str, ticker: str):
+    return next((p for p in get_portfolio(d, name).positions if p.ticker == ticker), None)
+
+
+def _add(d, portfolio, ticker, qty, cost, **kw):
+    return add_position(d, portfolio, AddPositionRequest(ticker=ticker, quantity=qty, cost_basis_per_share=cost, **kw))
+
+
+def test_add_position_blends_average_cost(tmp_path) -> None:
+    d = str(tmp_path); create_portfolio(d, "P"); _seed_asset(d, "VTI")
+    _add(d, "P", "VTI", 10, 100.0)
+    detail = _add(d, "P", "VTI", 10, 200.0)
+    p = next(x for x in detail.positions if x.ticker == "VTI")
+    assert (p.quantity, p.cost_basis_per_share) == (20.0, 150.0)
+
+
+def test_add_position_upper_cases_the_ticker(tmp_path) -> None:
+    d = str(tmp_path); create_portfolio(d, "P"); _seed_asset(d, "AAPL", asset_type=AssetType.STOCK)
+    _add(d, "P", "aapl", 2, 10.0)
+    detail = _add(d, "P", "AAPL", 3, 10.0)
+    assert [(p.ticker, p.quantity) for p in detail.positions] == [("AAPL", 5.0)]
+
+
+def test_add_unknown_ticker_needs_name_and_type_and_writes_nothing(tmp_path) -> None:
+    d = str(tmp_path); create_portfolio(d, "P"); _seed_asset(d, "VTI")
+    before = _assets(d)
+    with pytest.raises(ValueError, match="Unknown ticker NEWCO"):
+        _add(d, "P", "NEWCO", 1, 1.0)
+    with pytest.raises(ValueError, match="Unknown ticker NEWCO"):
+        _add(d, "P", "NEWCO", 1, 1.0, name="New Co")  # a type is needed too
+    assert _assets(d).equals(before) and get_portfolio(d, "P").positions == []
+
+
+def test_add_unknown_ticker_with_name_and_type_creates_the_asset(tmp_path) -> None:
+    d = str(tmp_path); create_portfolio(d, "P")
+    detail = _add(d, "P", "newco", 4, 25.0, name="New Co", asset_type="Stock", sector="Tech", currency="EUR")
+    assert [p.ticker for p in detail.positions] == ["NEWCO"]
+    row = _stored(d, "NEWCO")
+    assert (row["name"], row["asset_type"], row["sector"], row["currency"]) == ("New Co", "Stock", "Tech", "EUR")
+
+
+def test_add_unknown_ticker_with_invalid_asset_type_is_refused(tmp_path) -> None:
+    d = str(tmp_path); create_portfolio(d, "P")
+    with pytest.raises(ValueError, match="Invalid asset_type"):
+        _add(d, "P", "NEWCO", 1, 1.0, name="New Co", asset_type="Banana")
+    assert get_portfolio(d, "P").positions == []
+
+
+def test_add_known_ticker_leaves_its_asset_row_and_constituents_alone(tmp_path) -> None:
+    d = str(tmp_path); create_portfolio(d, "P")
+    _seed_asset(d, "VTI", name="Vanguard Total", sector="Blend", income_rate=0.975, payment_frequency=4)
+    _seed_asset(d, "MIX", asset_type=AssetType.FUND,
+                constituents=[Constituent(ticker="VTI", weight=0.6), Constituent(ticker="BND", weight=0.4)])
+    before = _assets(d)
+    _add(d, "P", "VTI", 1, 1.0, name="Other", asset_type="Stock", sector="X")
+    _add(d, "P", "MIX", 1, 1.0)
+    assert _assets(d).equals(before)
+    frame = pd.read_parquet(_get_db(d)._constituents_path())
+    assert len(frame[frame["parent_ticker"] == "MIX"]) == 2
+
+
+def test_update_position_changes_only_the_fields_sent(tmp_path) -> None:
+    d = str(tmp_path); create_portfolio(d, "P"); _seed_asset(d, "VTI")
+    _add(d, "P", "VTI", 10, 100.0)
+    update_position(d, "P", "VTI", UpdatePositionRequest(quantity=12))
+    assert (_pos(d, "P", "VTI").quantity, _pos(d, "P", "VTI").cost_basis_per_share) == (12.0, 100.0)
+    update_position(d, "P", "vti", UpdatePositionRequest(cost_basis_per_share=90.0))
+    assert (_pos(d, "P", "VTI").quantity, _pos(d, "P", "VTI").cost_basis_per_share) == (12.0, 90.0)
+
+
+def test_update_position_leaves_assets_and_the_trade_ledger_alone(tmp_path) -> None:
+    d = str(tmp_path); create_portfolio(d, "P")
+    record_trade(d, RecordTradeRequest(portfolio_name="P", ticker="VTI", side="BUY", quantity=5,
+                                       trade_price=10.0, trade_date=date(2024, 1, 2)))
+    assets_before, trades_before = _assets(d), list_trades(d, portfolio_name="P").trades
+    update_position(d, "P", "VTI", UpdatePositionRequest(quantity=6, cost_basis_per_share=11.0))
+    assert _assets(d).equals(assets_before)
+    assert list_trades(d, portfolio_name="P").trades == trades_before
+
+
+def test_update_and_delete_of_an_unheld_ticker_or_unknown_portfolio_are_not_found(tmp_path) -> None:
+    d = str(tmp_path); create_portfolio(d, "P"); _seed_asset(d, "VTI")
+    with pytest.raises(ValueError, match="does not exist"):
+        update_position(d, "P", "VTI", UpdatePositionRequest(quantity=1))
+    with pytest.raises(ValueError, match="does not exist"):
+        delete_position(d, "P", "VTI")
+    with pytest.raises(ValueError, match="does not exist"):
+        update_position(d, "nope", "VTI", UpdatePositionRequest(quantity=1))
+    with pytest.raises(ValueError, match="does not exist"):
+        add_position(d, "nope", AddPositionRequest(ticker="VTI", quantity=1, cost_basis_per_share=1.0))
+
+
+def test_delete_position_removes_only_that_row(tmp_path) -> None:
+    d = str(tmp_path); create_portfolio(d, "P"); create_portfolio(d, "Q")
+    _seed_asset(d, "VTI"); _seed_asset(d, "BND")
+    _add(d, "P", "VTI", 1, 1.0); _add(d, "P", "BND", 2, 2.0); _add(d, "Q", "VTI", 3, 3.0)
+    detail = delete_position(d, "P", "vti")
+    assert [p.ticker for p in detail.positions] == ["BND"]
+    assert _pos(d, "Q", "VTI").quantity == 3.0
+    assert "VTI" in set(_assets(d)["ticker"])  # the asset stays in the security master
+
+
+def test_request_models_refuse_non_finite_and_non_positive_numbers() -> None:
+    with pytest.raises(Exception):
+        UpdatePositionRequest()                       # nothing to change
+    for bad in (0, -1, float("nan"), float("inf")):
+        with pytest.raises(Exception):
+            UpdatePositionRequest(quantity=bad)
+        with pytest.raises(Exception):
+            AddPositionRequest(ticker="X", quantity=bad, cost_basis_per_share=1.0)
+    for bad in (-1, float("nan"), float("inf")):
+        with pytest.raises(Exception):
+            UpdatePositionRequest(cost_basis_per_share=bad)

@@ -444,6 +444,24 @@ class Database:
             return
         self._set_position(portfolio_name, ticker, *self._apply_one(qty, cost, side, quantity, trade_price))
 
+    def get_position(self, portfolio_name: str, ticker: str) -> tuple[float, float] | None:
+        """``(quantity, cost basis per share)`` of one position, or ``None`` if not held."""
+        qty, cost = self._stored_position(portfolio_name, ticker)
+        return None if qty <= 1e-8 else (qty, cost)
+
+    def set_position(self, portfolio_name: str, ticker: str, quantity: float, cost_basis: float) -> None:
+        """Set one position exactly. A quantity at or below 1e-8 removes it.
+
+        Writes the positions table only: no trade is recorded and no asset is
+        touched.
+        """
+        self._set_position(portfolio_name, ticker, quantity, cost_basis)
+
+    def add_to_position(self, portfolio_name: str, ticker: str, quantity: float, cost_basis: float) -> None:
+        """Add shares to a position, blending the average cost (a BUY without a ledger row)."""
+        qty, cost = self._stored_position(portfolio_name, ticker)
+        self._set_position(portfolio_name, ticker, *self._apply_one(qty, cost, "BUY", quantity, cost_basis))
+
     def update_positions_direct(self, portfolio_name: str, rows: list[dict]) -> None:
         """Replace positions for a portfolio with the given rows.
 

@@ -42,6 +42,7 @@ on first call via `_init_store`):
 | `delete_portfolio(name)` | Drop the portfolio and its rows in positions, trades, group memberships, daily portfolio metrics and daily attribution | Silent no-op if missing; irreversible |
 | `record_trade(...)` | Append to `trades.parquet` + apply BUY/SELL with average-cost blending | — |
 | `update_positions_direct(...)` | Replace positions without going through trades | Last-write-wins |
+| `get_position` / `set_position` / `add_to_position` | Read, set or blend one position row; no ledger row, no asset write | `set_position` removes the row at quantity ≤ 1e-8 |
 | `save_prices(ticker, df)` | Merge new dates into `prices/{ticker}.parquet`, last-write wins per date | — |
 | `get_historical_prices(tickers, start)` | Join all per-ticker files; **cash-style backfill** for missing tickers | See below |
 | `save_daily_*` / `get_daily_*` | Upsert keyed on `(date, ticker)` / `(date, portfolio_name, ticker)` | — |

@@ -42,7 +42,7 @@ the authoritative list. High-level groupings:
 
 | Prefix | What it covers |
 |---|---|
-| `/portfolios` | List / detail, create / delete / load-csv / update-positions, plus convenience `{name}/groups` and `{name}/trades` reads |
+| `/portfolios` | List / detail, create / delete / load-csv / update-positions, per-position `POST {name}/positions` (add, blends cost), `PATCH` and `DELETE {name}/positions/{ticker}`, plus convenience `{name}/groups` and `{name}/trades` reads |
 | `/prices` | `/latest`, `/history`, `/collect` (long-running) |
 | `/reports/{kind}/{portfolio}` | `risk`, `exposure`, `income`, `correlation`, `attribution` |
 | `/scenarios` | `/stress`, `/mc`, `/regimes` listings; `POST /stress/{portfolio}` runs |
@@ -168,6 +168,13 @@ constituents survive. Tickers are matched case-insensitively, and a ticker
 that is not in the security master is a 400 ("Unknown ticker(s): ..."), with
 nothing written. Add the asset first. (It used to upsert an asset per
 position, which reset `income_rate` to 0 and dropped fund constituents.)
+
+The per-position routes (`POST`, `PATCH`, `DELETE`) change that one position
+row and nothing else: no trade is recorded and no existing asset is touched.
+That means a position edited here has no ledger behind it, so a later
+back-dated trade in that ticker is refused ("outside the ledger"). `PATCH`
+takes only the fields that change and refuses a quantity of zero (delete the
+position instead). They return the updated `PortfolioDetail`.
 
 ### Schemas
 

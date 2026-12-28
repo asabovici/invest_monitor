@@ -118,3 +118,76 @@ def test_create_rejects_slash_in_name_with_400(client: TestClient, headers) -> N
     r = client.post("/portfolios", json={"name": "a/b"}, headers=headers)
     assert r.status_code == 400
     assert "cannot contain" in r.json()["detail"]
+
+
+# ── per-position routes ──────────────────────────────────────────────────────
+
+
+def _seed(headers, ticker="VTI", **kw):
+    kw.setdefault("asset_type", AssetType.ETF)
+    _get_db(headers["X-Data-Dir"]).add_asset(Asset(ticker=ticker, name=ticker, **kw))
+
+
+@pytest.fixture
+def held(client: TestClient, headers) -> str:
+    """Portfolio 'P' holding 10 VTI at 100."""
+    client.post("/portfolios", json={"name": "P"}, headers=headers)
+    _seed(headers)
+    r = client.post("/portfolios/P/positions",
+                    json={"ticker": "VTI", "quantity": 10, "cost_basis_per_share": 100}, headers=headers)
+    assert r.status_code == 201
+    return "P"
+
+
+def test_add_position_returns_201_and_the_portfolio(client: TestClient, headers, held) -> None:
+    r = client.post("/portfolios/P/positions",
+                    json={"ticker": "vti", "quantity": 10, "cost_basis_per_share": 200}, headers=headers)
+    assert r.status_code == 201
+    [p] = r.json()["positions"]
+    assert (p["ticker"], p["quantity"], p["cost_basis_per_share"]) == ("VTI", 20.0, 150.0)
+
+
+def test_add_unknown_ticker_without_name_is_400(client: TestClient, headers, held) -> None:
+    r = client.post("/portfolios/P/positions",
+                    json={"ticker": "NOPE", "quantity": 1, "cost_basis_per_share": 1}, headers=headers)
+    assert r.status_code == 400 and "Unknown ticker NOPE" in r.json()["detail"]
+
+
+def test_patch_position_changes_only_what_is_sent(client: TestClient, headers, held) -> None:
+    r = client.patch("/portfolios/P/positions/vti", json={"quantity": 12}, headers=headers)
+    assert r.status_code == 200
+    [p] = r.json()["positions"]
+    assert (p["quantity"], p["cost_basis_per_share"]) == (12.0, 100.0)
+
+
+@pytest.mark.parametrize("body", ['{}', '{"quantity": 0}', '{"quantity": -1}', '{"cost_basis_per_share": -1}'])
+def test_patch_position_rejects_bad_numbers_with_422(client: TestClient, headers, held, body) -> None:
+    r = client.patch("/portfolios/P/positions/VTI", content=body,
+                     headers={**headers, "Content-Type": "application/json"})
+    assert r.status_code == 422
+
+
+@pytest.mark.parametrize("body", ['{"quantity": NaN}', '{"quantity": Infinity}', '{"cost_basis_per_share": -Infinity}'])
+def test_patch_position_rejects_non_finite_numbers_and_changes_nothing(client: TestClient, headers, held, body) -> None:
+    """FastAPI refuses these while reading the JSON (400, "not JSON compliant"),
+    before the schema or the service runs."""
+    r = client.patch("/portfolios/P/positions/VTI", content=body,
+                     headers={**headers, "Content-Type": "application/json"})
+    assert r.status_code == 400
+    [p] = client.get("/portfolios/P", headers=headers).json()["positions"]
+    assert (p["quantity"], p["cost_basis_per_share"]) == (10.0, 100.0)
+
+
+def test_delete_position_returns_the_portfolio(client: TestClient, headers, held) -> None:
+    r = client.delete("/portfolios/P/positions/VTI", headers=headers)
+    assert r.status_code == 200 and r.json()["positions"] == []
+
+
+def test_position_routes_are_404_for_unheld_ticker_and_unknown_portfolio(client: TestClient, headers, held) -> None:
+    assert client.patch("/portfolios/P/positions/NOPE", json={"quantity": 1}, headers=headers).status_code == 404
+    assert client.delete("/portfolios/P/positions/NOPE", headers=headers).status_code == 404
+    assert client.patch("/portfolios/zzz/positions/VTI", json={"quantity": 1}, headers=headers).status_code == 404
+    assert client.delete("/portfolios/zzz/positions/VTI", headers=headers).status_code == 404
+    r = client.post("/portfolios/zzz/positions",
+                    json={"ticker": "VTI", "quantity": 1, "cost_basis_per_share": 1}, headers=headers)
+    assert r.status_code == 404

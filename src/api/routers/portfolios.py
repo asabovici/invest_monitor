@@ -14,10 +14,12 @@ from fastapi import APIRouter, Depends, Response, status
 from src.api.deps import data_dir_dep
 from src.services.schemas.group import SetPortfolioGroupsRequest
 from src.services.schemas.portfolio import (
+    AddPositionRequest,
     CreatePortfolioRequest,
     LoadCsvRequest,
     PortfolioDetail,
     PortfolioSummary,
+    UpdatePositionRequest,
     UpdatePositionsRequest,
 )
 from src.services.schemas.trade import TradeList
@@ -90,6 +92,44 @@ def update_positions(
 ) -> PortfolioDetail:
     """Replace all positions for a portfolio. 404 if portfolio missing."""
     return portfolios_service.update_positions(data_dir, name, body.positions)
+
+
+@router.post(
+    "/{name}/positions",
+    response_model=PortfolioDetail,
+    status_code=status.HTTP_201_CREATED,
+)
+def add_position(
+    name: str,
+    body: AddPositionRequest,
+    data_dir: Annotated[str, Depends(data_dir_dep)],
+) -> PortfolioDetail:
+    """Add shares of one ticker, blending average cost. Records no trade.
+
+    An unknown ticker needs ``name`` and ``asset_type`` (400 otherwise).
+    """
+    return portfolios_service.add_position(data_dir, name, body)
+
+
+@router.patch("/{name}/positions/{ticker}", response_model=PortfolioDetail)
+def update_position(
+    name: str,
+    ticker: str,
+    body: UpdatePositionRequest,
+    data_dir: Annotated[str, Depends(data_dir_dep)],
+) -> PortfolioDetail:
+    """Change one position's quantity and/or cost basis per share. 404 if not held."""
+    return portfolios_service.update_position(data_dir, name, ticker, body)
+
+
+@router.delete("/{name}/positions/{ticker}", response_model=PortfolioDetail)
+def delete_position(
+    name: str,
+    ticker: str,
+    data_dir: Annotated[str, Depends(data_dir_dep)],
+) -> PortfolioDetail:
+    """Remove one position; returns the updated portfolio. 404 if not held."""
+    return portfolios_service.delete_position(data_dir, name, ticker)
 
 
 # ── Related-resource convenience endpoints ──────────────────────────────────
