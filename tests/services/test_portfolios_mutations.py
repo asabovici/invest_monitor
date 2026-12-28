@@ -467,3 +467,63 @@ def test_csv_import_accepts_the_sample_with_dotted_tickers(tmp_path) -> None:
     header = _SAMPLE_CSV.splitlines()[0]
     detail = load_portfolio_from_csv(str(tmp_path), "Dots", header + "\nBF.B,Brown-Forman,Stock,3,120.0,USD,Staples\n")
     assert [p.ticker for p in detail.positions] == ["BF.B"]
+
+
+# ── review fixes: a failed delete, and lower-case stored tickers ─────────────
+
+
+def test_a_delete_that_fails_partway_can_be_retried_and_leaves_no_ghost(tmp_path, monkeypatch) -> None:
+    """The portfolio row goes last, so a failure while removing its trades leaves
+    the portfolio in place (the retry finds it) rather than orphaning its trades
+    for a later portfolio of the same name to inherit."""
+    d = str(tmp_path)
+    _populate(d, "P")
+    real = pd.DataFrame.to_parquet
+    boom = {"armed": True}
+
+    def flaky(self, path, *a, **kw):
+        if boom["armed"] and str(path).endswith("trades.parquet"):
+            raise OSError("disk full")
+        return real(self, path, *a, **kw)
+
+    monkeypatch.setattr(pd.DataFrame, "to_parquet", flaky)
+    with pytest.raises(OSError):
+        delete_portfolio(d, "P")
+    assert "P" in list_portfolio_names(d)          # still there: the delete can be retried
+    boom["armed"] = False
+    delete_portfolio(d, "P")                        # the retry works
+    create_portfolio(d, "P")
+    assert _rows_for(d, "P")["trades"] == 0         # nothing inherited
+
+
+def test_csv_import_upper_cases_tickers(tmp_path) -> None:
+    d = str(tmp_path)
+    header = _SAMPLE_CSV.splitlines()[0]
+    detail = load_portfolio_from_csv(d, "Lower", header + "\naapl,Apple,Stock,2,100.0,USD,Tech\n")
+    assert [p.ticker for p in detail.positions] == ["AAPL"]
+    assert list(_get_db(d).get_all_assets()["ticker"]) == ["AAPL"]
+
+
+def _legacy_lowercase(d: str) -> None:
+    """A ticker stored in lower case, as an older CSV import could leave it."""
+    _get_db(d).add_asset(Asset(ticker="aapl", name="Apple", asset_type=AssetType.STOCK))
+
+
+def test_add_position_finds_a_lower_case_stored_asset(tmp_path) -> None:
+    d = str(tmp_path); create_portfolio(d, "P"); _legacy_lowercase(d)
+    detail = _add(d, "P", "AAPL", 2, 10.0)           # no name or type needed: it is known
+    assert [p.ticker for p in detail.positions] == ["aapl"]
+    assert list(_get_db(d).get_all_assets()["ticker"]) == ["aapl"]   # no duplicate asset
+
+
+def test_put_positions_finds_a_lower_case_stored_asset(tmp_path) -> None:
+    d = str(tmp_path); create_portfolio(d, "P"); _legacy_lowercase(d)
+    detail = update_positions(d, "P", [PositionInput(ticker="AAPL", quantity=3, cost_basis_per_share=5.0)])
+    assert [p.ticker for p in detail.positions] == ["aapl"]
+
+
+def test_put_positions_refuses_the_same_ticker_twice(tmp_path) -> None:
+    d = str(tmp_path); create_portfolio(d, "P"); _seed_asset(d, "VTI")
+    with pytest.raises(ValueError, match="more than once"):
+        update_positions(d, "P", [PositionInput(ticker="VTI", quantity=1, cost_basis_per_share=1.0),
+                                  PositionInput(ticker="vti", quantity=2, cost_basis_per_share=1.0)])

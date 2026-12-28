@@ -249,7 +249,8 @@ export default function App() {
         ) : route.view === 'trades' ? (
           <Trades key={`${dataDir}|${route.portfolio ?? ''}`} {...props} />
         ) : route.view === 'positions' ? (
-          <Positions key={`${dataDir}|${route.portfolio ?? ''}`} {...props} />
+          <Positions key={`${dataDir}|${route.portfolio ?? ''}`} {...props}
+                     onRailChange={() => setRailTick((t) => t + 1)} />
         ) : route.view === 'securities' ? (
           <SecurityMaster key={dataDir} dataDir={dataDir} />
         ) : route.view === 'portfolios' ? (

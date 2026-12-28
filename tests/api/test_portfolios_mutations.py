@@ -169,8 +169,9 @@ def test_patch_position_rejects_bad_numbers_with_422(client: TestClient, headers
 
 @pytest.mark.parametrize("body", ['{"quantity": NaN}', '{"quantity": Infinity}', '{"cost_basis_per_share": -Infinity}'])
 def test_patch_position_rejects_non_finite_numbers_and_changes_nothing(client: TestClient, headers, held, body) -> None:
-    """FastAPI refuses these while reading the JSON (400, "not JSON compliant"),
-    before the schema or the service runs."""
+    """A NaN or Infinity body comes back as a 400 ("Out of range float values are not
+    JSON compliant"), not a 422, and nothing is changed. That is observed behaviour;
+    the mechanism is not asserted here."""
     r = client.patch("/portfolios/P/positions/VTI", content=body,
                      headers={**headers, "Content-Type": "application/json"})
     assert r.status_code == 400

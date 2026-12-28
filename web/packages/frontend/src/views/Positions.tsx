@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react'
 import {
   ApiError, ASSET_TYPES, addPosition, deletePosition, fetchAssets, fetchPortfolioDetail,
-  updatePosition,
-  type AssetRow, type PortfolioDetail, type PositionView,
+  fetchTrades, updatePosition,
+  type AssetRow, type PortfolioDetail, type PositionView, type UpdatePositionBody,
 } from '../api'
 import { NeedsPortfolio } from '../components/NeedsPortfolio'
 
@@ -25,10 +25,18 @@ const draftOf = (p: PositionView): Draft => ({
 })
 
 export function Positions(
-  { dataDir, portfolio }: { dataDir: string; portfolio: string | null },
+  { dataDir, portfolio, onRailChange }: {
+    dataDir: string
+    portfolio: string | null
+    /** Called when the portfolio gains its first position or loses its last, so
+     *  the sidebar (which only lists portfolios that hold something) refetches. */
+    onRailChange: () => void
+  },
 ) {
   const [detail, setDetail] = useState<PortfolioDetail | null>(null)
   const [assets, setAssets] = useState<AssetRow[] | null>(null)
+  // Tickers this portfolio has trades in: editing those here leaves the ledger behind.
+  const [traded, setTraded] = useState<Set<string>>(new Set())
   const [loadError, setLoadError] = useState<ApiError | null>(null)
 
   // Row editing: one request at a time, so `busy` is a single ticker.
@@ -52,8 +60,15 @@ export function Positions(
   useEffect(() => {
     if (!portfolio) return
     let live = true
-    Promise.all([fetchPortfolioDetail(portfolio, dataDir), fetchAssets(dataDir)])
-      .then(([d, a]) => { if (live) { setDetail(d); setAssets(a.assets) } })
+    Promise.all([
+      fetchPortfolioDetail(portfolio, dataDir), fetchAssets(dataDir), fetchTrades(portfolio, dataDir),
+    ])
+      .then(([d, a, t]) => {
+        if (live) {
+          setDetail(d); setAssets(a.assets)
+          setTraded(new Set(t.trades.map((x) => x.ticker.toUpperCase())))
+        }
+      })
       .catch((e) => live && setLoadError(asError(e)))
     return () => { live = false }
   }, [dataDir, portfolio])
@@ -86,22 +101,39 @@ export function Positions(
     return Number(d.quantity) !== p.quantity || Number(d.cost) !== p.cost_basis_per_share
   }
 
+  // One write at a time across the whole screen: the server reads and rewrites
+  // whole files, so two overlapping requests can lose one of the changes.
+  const writing = adding || busy !== null
+
   const applyDetail = (d: PortfolioDetail, clear: string) => {
+    notifyIfRailChanged(d)
     setDetail(d)
     setDrafts((all) => { const { [clear]: _gone, ...rest } = all; return rest })
+  }
+
+  /** The sidebar lists only portfolios that hold something. */
+  const notifyIfRailChanged = (next: PortfolioDetail) => {
+    const before = (detail?.positions.length ?? 0) > 0
+    if (before !== next.positions.length > 0) onRailChange()
   }
 
   const save = (p: PositionView) => {
     const d = draftFor(p)
     const q = Number(d.quantity)
     const c = Number(d.cost)
-    if (!(q > 0)) {
+    // `Number('')` is 0, so a cleared field must be refused here or it would be saved as 0.
+    if (d.quantity.trim() === '' || !(q > 0)) {
       setRowError({ ticker: p.ticker, message: 'Quantity must be greater than zero. To remove the position, delete it.' })
-    } else if (!(c >= 0)) {
-      setRowError({ ticker: p.ticker, message: 'Cost per share can’t be negative.' })
+    } else if (d.cost.trim() === '' || !(c >= 0)) {
+      setRowError({ ticker: p.ticker, message: 'Enter the cost per share (zero or more).' })
     } else {
+      // Send only what changed, so a quantity changed elsewhere (a trade, another
+      // tab) is not overwritten by this row's stale copy of it.
+      const body: UpdatePositionBody = {}
+      if (q !== p.quantity) body.quantity = q
+      if (c !== p.cost_basis_per_share) body.cost_basis_per_share = c
       setRowError(null); setBusy(p.ticker)
-      updatePosition(portfolio, p.ticker, { quantity: q, cost_basis_per_share: c }, dataDir)
+      updatePosition(portfolio, p.ticker, body, dataDir)
         .then((r) => applyDetail(r, p.ticker))
         .catch((e) => setRowError({ ticker: p.ticker, message: asError(e).message }))
         .finally(() => setBusy(null))
@@ -136,6 +168,7 @@ export function Positions(
         ...(needsAsset ? { name: name.trim(), asset_type: assetType, sector: sector.trim() } : {}),
       }, dataDir)
         .then(async (r) => {
+          notifyIfRailChanged(r)
           setDetail(r)
           setTicker(''); setQuantity(''); setCost(''); setName(''); setSector('')
           if (needsAsset) setAssets((await fetchAssets(dataDir)).assets)
@@ -191,7 +224,7 @@ export function Positions(
               </>
             )}
             <button type="submit" className="seg" aria-pressed="true"
-                    disabled={adding || detail === null || assets === null}
+                    disabled={writing || detail === null || assets === null}
                     style={{ alignSelf: 'flex-end' }}>
               {adding ? 'Adding…' : 'Add position'}
             </button>
@@ -241,29 +274,35 @@ export function Positions(
                   const err = rowError?.ticker === p.ticker ? rowError.message : null
                   return (
                     <tr key={p.ticker}>
-                      <td style={{ fontWeight: 600 }}>{p.ticker}</td>
+                      <td style={{ fontWeight: 600 }}>
+                        {p.ticker}
+                        {traded.has(p.ticker.toUpperCase()) && (
+                          <span className="freq" style={{ marginLeft: 8, fontWeight: 400 }}
+                                title="This portfolio has trades in this ticker">trades</span>
+                        )}
+                      </td>
                       <td>{p.name}</td>
                       <td>{p.asset_type}</td>
                       <td className="r">
                         <input type="number" inputMode="decimal" min={0} step="any" className="num"
                                aria-label={`${p.ticker} quantity`} style={{ width: 110, textAlign: 'right' }}
-                               value={d.quantity} disabled={rowBusy}
+                               value={d.quantity} disabled={writing}
                                onChange={(e) => setDraft(p, { quantity: e.target.value })} />
                       </td>
                       <td className="r">
                         <input type="number" inputMode="decimal" min={0} step="any" className="num"
                                aria-label={`${p.ticker} cost per share`} style={{ width: 110, textAlign: 'right' }}
-                               value={d.cost} disabled={rowBusy}
+                               value={d.cost} disabled={writing}
                                onChange={(e) => setDraft(p, { cost: e.target.value })} />
                       </td>
                       <td className="r num">{money(p.quantity * p.cost_basis_per_share)}</td>
                       <td style={{ whiteSpace: 'nowrap' }}>
                         <button type="button" className="seg" aria-pressed="false"
-                                disabled={busy !== null || !dirty(p)} onClick={() => save(p)}>
+                                disabled={writing || !dirty(p)} onClick={() => save(p)}>
                           {rowBusy ? 'Saving…' : 'Save'}
                         </button>{' '}
                         <button type="button" className="seg" aria-pressed="false"
-                                disabled={busy !== null}
+                                disabled={writing}
                                 onClick={() => remove(p)}
                                 onBlur={() => setConfirming((c) => (c === p.ticker ? null : c))}>
                           {confirming === p.ticker ? 'Confirm delete' : 'Delete'}
@@ -286,6 +325,14 @@ export function Positions(
             accounts for what you hold. Use the Trades screen to record real buys and sells.
             Deleting a position leaves the asset in the security master.
           </div>
+          {sorted.some((p) => traded.has(p.ticker.toUpperCase())) && (
+            <div className="note" style={{ paddingTop: 8, color: 'var(--neg)' }}>
+              Rows marked “trades” have a trade history. Changing or deleting one here
+              leaves Performance and Attribution following that history, so they can
+              still show a position you removed. To close or reduce it, record a sell on
+              the Trades screen instead.
+            </div>
+          )}
         </section>
       )}
     </div>

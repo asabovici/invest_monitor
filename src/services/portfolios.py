@@ -23,7 +23,7 @@ from src.services.schemas.portfolio import (
 )
 from src.data.ingestion import Ingester
 from src.services._db import _get_db
-from src.services.tickers import is_valid_ticker
+from src.services.tickers import is_valid_ticker, stored_ticker
 from src.models import Asset, AssetType, Portfolio, Position
 
 
@@ -203,11 +203,13 @@ def update_positions(
     asset's name, type, sector, currency, income rate, payment frequency and
     constituents are exactly as the security master has them, and the
     payload's ``asset_type``/``name``/``sector``/``currency`` are ignored.
-    Tickers are matched case-insensitively. An empty list clears the portfolio.
+    Tickers are matched case-insensitively, including against a lower-case
+    ticker already stored. An empty list clears the portfolio.
 
     Raises:
-        ValueError: ``name`` does not exist in ``data_dir``, or a ticker is not
-            in the security master (nothing is written in that case).
+        ValueError: ``name`` does not exist in ``data_dir``, a ticker is not
+            in the security master, or a ticker is listed twice (nothing is
+            written in any of those cases).
     """
     db = _get_db(data_dir)
     if name not in db.list_portfolios():
@@ -219,7 +221,7 @@ def update_positions(
     resolved: list[tuple[str, PositionInput]] = []
     unknown: list[str] = []
     for p in positions:
-        ticker = p.ticker if p.ticker in stored else p.ticker.upper()
+        ticker = stored_ticker(stored, p.ticker)
         if ticker not in stored:
             unknown.append(ticker)
         resolved.append((ticker, p))
@@ -227,6 +229,14 @@ def update_positions(
         raise ValueError(
             f"Unknown ticker(s): {', '.join(sorted(set(unknown)))}. "
             "Add them to the security master first."
+        )
+
+    seen = [t for t, _ in resolved]
+    repeated = sorted({t for t in seen if seen.count(t) > 1})
+    if repeated:
+        raise ValueError(
+            f"Ticker(s) listed more than once: {', '.join(repeated)}. "
+            "Send each position once."
         )
 
     rebuilt_positions: list[Position] = []
@@ -250,9 +260,10 @@ def update_positions(
 
 def _held_ticker(db, name: str, ticker: str) -> str:
     """The stored spelling of a held ticker, matching case-insensitively."""
-    for candidate in (ticker, ticker.upper()):
-        if db.get_position(name, candidate) is not None:
-            return candidate
+    held = {p.asset.ticker for p in db.get_portfolio(name).positions}
+    found = stored_ticker(held, ticker)
+    if found in held:
+        return found
     raise ValueError(f"Position '{ticker.upper()}' does not exist in portfolio '{name}'.")
 
 
@@ -273,7 +284,7 @@ def add_position(data_dir: str, name: str, body: AddPositionRequest) -> Portfoli
 
     assets = db.get_all_assets()
     known = set() if assets.empty else set(assets["ticker"])
-    ticker = body.ticker if body.ticker in known else body.ticker.upper()
+    ticker = stored_ticker(known, body.ticker)
     if ticker not in known:
         if not body.name or not body.asset_type:
             raise ValueError(

@@ -91,9 +91,21 @@ def portfolio_create(name, data_dir):
 @portfolio.command("delete")
 @click.argument("name")
 @click.option("--data-dir", default="data", show_default=True)
-def portfolio_delete(name, data_dir):
-    """Delete a saved portfolio."""
+@click.option("--yes", "-y", is_flag=True, help="Do not ask for confirmation.")
+def portfolio_delete(name, data_dir, yes):
+    """Delete a saved portfolio and everything recorded for it.
+
+    Removes its positions, its whole trade history, its group memberships and
+    its stored daily metrics and attribution. There is no backup.
+    """
     from src.services.portfolios import delete_portfolio
+    if not yes:
+        click.echo(
+            f"This permanently deletes '{name}': its positions, its trade history, "
+            "its group memberships and its stored daily metrics and attribution. "
+            "It cannot be undone."
+        )
+        click.confirm("Delete it?", abort=True)
     try:
         delete_portfolio(data_dir, name)
     except ValueError as exc:

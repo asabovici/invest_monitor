@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from src.models import Asset
 from src.services._db import _get_db
+from src.services.tickers import stored_ticker
 from src.services.schemas.asset import (
     AssetList,
     AssetRow,
@@ -60,8 +61,9 @@ def update_asset(data_dir: str, ticker: str, body: UpdateAssetRequest) -> AssetR
     """Change the fields sent on one asset. Raises ``ValueError`` ("does not exist") if unknown."""
     db = _get_db(data_dir)
     df = db.get_all_assets()
-    stored = ticker if (not df.empty and ticker in set(df["ticker"])) else ticker.upper()
-    if df.empty or stored not in set(df["ticker"]):
+    known = set() if df.empty else set(df["ticker"])
+    stored = stored_ticker(known, ticker)
+    if stored not in known:
         raise ValueError(f"Asset '{ticker.upper()}' does not exist.")
 
     changes = body.model_dump(exclude_unset=True)

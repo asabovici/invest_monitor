@@ -280,9 +280,10 @@ class Database:
         untouched, and a portfolio later created under the same name starts
         empty. Irreversible; there is no backup.
         """
-        portfolios_df = pd.read_parquet(self._portfolios_path())
-        portfolios_df[portfolios_df["name"] != name].to_parquet(self._portfolios_path(), index=False)
-
+        # The portfolio row goes LAST. If a write fails partway, the portfolio is
+        # still listed, so the delete can be retried; removing it first would
+        # leave its trades behind for a later portfolio of the same name to
+        # inherit, with nothing left to retry against.
         for path in (
             self._positions_path(),
             self._trades_path(),
@@ -292,6 +293,9 @@ class Database:
         ):
             df = pd.read_parquet(path)
             df[df["portfolio_name"] != name].to_parquet(path, index=False)
+
+        portfolios_df = pd.read_parquet(self._portfolios_path())
+        portfolios_df[portfolios_df["name"] != name].to_parquet(self._portfolios_path(), index=False)
 
     # ── Trades ─────────────────────────────────────────────────────────────────
 

@@ -44,6 +44,22 @@ Ticker = Annotated[
 ]
 
 
+def stored_ticker(known, ticker: str) -> str:
+    """The spelling of ``ticker`` as the security master stores it.
+
+    Exact match first, then case-insensitive (an older CSV import could leave
+    ``aapl`` stored in lower case), else the upper-cased request. ``known`` is
+    any collection of stored tickers.
+    """
+    if ticker in known:
+        return ticker
+    folded = ticker.upper()
+    for stored in known:
+        if str(stored).upper() == folded:
+            return stored
+    return folded
+
+
 def price_path(data_dir: str, ticker: str) -> str | None:
     """Path to ``ticker``'s price file, or None if the ticker is unsafe.
 
