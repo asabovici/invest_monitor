@@ -4,6 +4,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from src.api.main import app
+from src.models import Asset, AssetType
+from src.services._db import _get_db
 
 
 @pytest.fixture
@@ -66,6 +68,8 @@ def test_load_csv_creates_portfolio(client: TestClient, headers) -> None:
 
 def test_update_positions_replaces(client: TestClient, headers) -> None:
     client.post("/portfolios", json={"name": "Editable"}, headers=headers)
+    _get_db(headers["X-Data-Dir"]).add_asset(
+        Asset(ticker="VTI", name="Vanguard Total Market", asset_type=AssetType.ETF))
     payload = {
         "positions": [
             {
@@ -87,3 +91,14 @@ def test_update_positions_on_missing_returns_404(client: TestClient, headers) ->
         headers=headers,
     )
     assert r.status_code == 404
+
+
+def test_update_positions_unknown_ticker_returns_400(client: TestClient, headers) -> None:
+    client.post("/portfolios", json={"name": "Editable"}, headers=headers)
+    r = client.put(
+        "/portfolios/Editable/positions",
+        json={"positions": [{"ticker": "NOPE", "quantity": 1, "cost_basis_per_share": 1.0}]},
+        headers=headers,
+    )
+    assert r.status_code == 400
+    assert "Unknown ticker(s): NOPE" in r.json()["detail"]

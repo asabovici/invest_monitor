@@ -160,6 +160,15 @@ paths) is unlimited.
 - **Test hook:** `src.api.rate_limit.reset_buckets()` clears the store
   for hermetic tests; see `tests/api/test_rate_limit.py`.
 
+### `PUT /portfolios/{name}/positions` writes positions only
+
+It replaces the portfolio's positions and nothing else: the assets table is
+never written, so an asset's income rate, payment frequency, sector and
+constituents survive. Tickers are matched case-insensitively, and a ticker
+that is not in the security master is a 400 ("Unknown ticker(s): ..."), with
+nothing written. Add the asset first. (It used to upsert an asset per
+position, which reset `income_rate` to 0 and dropped fund constituents.)
+
 ### Schemas
 
 The pydantic models live at `src/services/schemas/` — that's the canonical

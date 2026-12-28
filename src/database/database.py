@@ -162,10 +162,14 @@ class Database:
         """Upsert a portfolio and replace all its positions."""
         # Upsert portfolio metadata
         portfolios_df = pd.read_parquet(self._portfolios_path())
+        # Keep the original created_at: it orders the portfolio list, and
+        # replacing positions must not make a portfolio look newly created.
+        previous = portfolios_df.loc[portfolios_df["name"] == portfolio.name, "created_at"]
+        created_at = previous.iloc[0] if not previous.empty else pd.Timestamp.now().isoformat()
         portfolios_df = portfolios_df[portfolios_df["name"] != portfolio.name]
         new_portfolio = pd.DataFrame([{
             "name": portfolio.name,
-            "created_at": pd.Timestamp.now().isoformat(),
+            "created_at": created_at,
         }])
         pd.concat([portfolios_df, new_portfolio], ignore_index=True).to_parquet(
             self._portfolios_path(), index=False

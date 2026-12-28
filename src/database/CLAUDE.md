@@ -54,10 +54,11 @@ on first call via `_init_store`):
   average-cost blending. CSV ingestion divides total cost by quantity.
   If you store total cost anywhere, you'll double-multiply later.
 - **`save_portfolio` replaces positions entirely.** Treat it like PUT,
-  not PATCH. The atomic upsert overwrites `created_at` on every save —
-  this is why "list_portfolios newest-first" becomes "most recently
-  edited first" in practice. Live with this until we add a separate
-  `updated_at`.
+  not PATCH. It keeps an existing portfolio's `created_at`, so replacing
+  positions never reorders `list_portfolios` (newest created first). It
+  used to overwrite `created_at` on every save, which made the list
+  "most recently edited first"; that was dropped so a position edit changes
+  position data only.
 - **Path-dependent series are replaced whole, never upserted.**
   `daily_portfolio_metrics`, `daily_attribution` and
   `daily_security_metrics` carry running figures (`cum_return`,

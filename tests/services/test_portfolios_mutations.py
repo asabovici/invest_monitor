@@ -2,6 +2,10 @@
 
 import pytest
 
+import pandas as pd
+
+from src.models import Asset, AssetType, Constituent
+from src.services._db import _get_db
 from src.services.schemas.portfolio import PositionInput
 from src.services.portfolios import (
     create_portfolio,
@@ -87,9 +91,17 @@ def test_load_portfolio_from_csv_rejects_empty(tmp_path) -> None:
 # ── update_positions ─────────────────────────────────────────────────────────
 
 
+def _seed_asset(data_dir: str, ticker: str, **kw) -> None:
+    """Put an asset in the security master. PUT positions no longer creates them."""
+    kw.setdefault("asset_type", AssetType.ETF)
+    _get_db(data_dir).add_asset(Asset(ticker=ticker, name=kw.pop("name", ticker), **kw))
+
+
 def test_update_positions_replaces_all(tmp_path) -> None:
     data_dir = str(tmp_path)
     create_portfolio(data_dir, "Holdings")
+    _seed_asset(data_dir, "VTI", name="Vanguard Total Market")
+    _seed_asset(data_dir, "BND", name="Vanguard Total Bond")
     update_positions(
         data_dir,
         "Holdings",
@@ -112,6 +124,7 @@ def test_update_positions_replaces_all(tmp_path) -> None:
 def test_update_positions_empty_list_clears_portfolio(tmp_path) -> None:
     data_dir = str(tmp_path)
     create_portfolio(data_dir, "Empty Me")
+    _seed_asset(data_dir, "VTI")
     update_positions(
         data_dir, "Empty Me",
         [PositionInput(ticker="VTI", quantity=1, cost_basis_per_share=100.0, asset_type="ETF")],
@@ -126,14 +139,100 @@ def test_update_positions_raises_on_missing_portfolio(tmp_path) -> None:
         update_positions(str(tmp_path), "never-created", [])
 
 
-def test_update_positions_rejects_invalid_asset_type(tmp_path) -> None:
-    data_dir = str(tmp_path)
-    create_portfolio(data_dir, "X")
-    with pytest.raises(ValueError, match="Invalid asset_type"):
-        update_positions(
-            data_dir, "X",
-            [PositionInput(
-                ticker="WAT", quantity=1, cost_basis_per_share=1.0,
-                asset_type="Banana",  # not in AssetType
-            )],
-        )
+# ── PUT touches only position data ───────────────────────────────────────────
+
+
+def _assets(data_dir: str):
+    return _get_db(data_dir).get_all_assets().sort_values("ticker").reset_index(drop=True)
+
+
+def _stored(data_dir: str, ticker: str):
+    return _assets(data_dir).set_index("ticker").loc[ticker]
+
+
+def _put(data_dir: str, name: str, *inputs: PositionInput):
+    return update_positions(data_dir, name, list(inputs))
+
+
+def test_put_positions_keeps_income_rate_and_frequency(tmp_path) -> None:
+    d = str(tmp_path)
+    create_portfolio(d, "P")
+    _seed_asset(d, "VTI", name="Vanguard Total", sector="Blend", income_rate=0.975, payment_frequency=4)
+    _put(d, "P", PositionInput(ticker="VTI", quantity=10, cost_basis_per_share=200.0))
+    row = _stored(d, "VTI")
+    assert (row["income_rate"], int(row["payment_frequency"]), row["sector"]) == (0.975, 4, "Blend")
+
+
+def test_put_positions_keeps_constituents(tmp_path) -> None:
+    d = str(tmp_path)
+    create_portfolio(d, "P")
+    _seed_asset(d, "MIX", asset_type=AssetType.FUND,
+                constituents=[Constituent(ticker="VTI", weight=0.6), Constituent(ticker="BND", weight=0.4)])
+    _put(d, "P", PositionInput(ticker="MIX", quantity=5, cost_basis_per_share=50.0))
+    frame = pd.read_parquet(_get_db(d)._constituents_path())
+    assert len(frame[frame["parent_ticker"] == "MIX"]) == 2
+
+
+def test_put_positions_ignores_payload_asset_fields(tmp_path) -> None:
+    d = str(tmp_path)
+    create_portfolio(d, "P")
+    _seed_asset(d, "VTI", name="Vanguard Total", sector="Blend")
+    _put(d, "P", PositionInput(ticker="VTI", quantity=1, cost_basis_per_share=1.0,
+                               asset_type="Stock", name="Something Else", sector="Other", currency="EUR"))
+    row = _stored(d, "VTI")
+    assert (row["asset_type"], row["name"], row["sector"], row["currency"]) == ("ETF", "Vanguard Total", "Blend", "USD")
+
+
+def test_put_positions_writes_no_asset_row(tmp_path) -> None:
+    d = str(tmp_path)
+    create_portfolio(d, "P")
+    _seed_asset(d, "VTI", income_rate=1.0, payment_frequency=2)
+    _seed_asset(d, "BND")
+    before = _assets(d)
+    _put(d, "P", PositionInput(ticker="VTI", quantity=1, cost_basis_per_share=1.0),
+         PositionInput(ticker="BND", quantity=2, cost_basis_per_share=2.0))
+    assert _assets(d).equals(before)
+
+
+def test_put_positions_rejects_unknown_ticker_and_writes_nothing(tmp_path) -> None:
+    d = str(tmp_path)
+    create_portfolio(d, "P")
+    _seed_asset(d, "VTI")
+    _put(d, "P", PositionInput(ticker="VTI", quantity=3, cost_basis_per_share=10.0))
+    before = _assets(d)
+    with pytest.raises(ValueError, match=r"Unknown ticker\(s\): NEW1, NEW2"):
+        _put(d, "P", PositionInput(ticker="VTI", quantity=9, cost_basis_per_share=99.0),
+             PositionInput(ticker="NEW1", quantity=1, cost_basis_per_share=1.0),
+             PositionInput(ticker="NEW2", quantity=1, cost_basis_per_share=1.0))
+    detail = get_portfolio(d, "P")
+    assert [(p.ticker, p.quantity) for p in detail.positions] == [("VTI", 3.0)]
+    assert _assets(d).equals(before)
+
+
+def test_put_positions_streamlit_shape_still_works(tmp_path) -> None:
+    """src/app.py builds each input from the stored asset, so every ticker already exists."""
+    d = str(tmp_path)
+    create_portfolio(d, "P")
+    _seed_asset(d, "AAPL", name="Apple", asset_type=AssetType.STOCK, sector="Technology")
+    detail = _put(d, "P", PositionInput(ticker="AAPL", quantity=2, cost_basis_per_share=150.0,
+                                        name="Apple", asset_type="Stock", sector="Technology", currency="USD"))
+    assert [p.ticker for p in detail.positions] == ["AAPL"]
+
+
+def test_put_positions_keeps_portfolio_created_at(tmp_path) -> None:
+    """created_at orders the portfolio list; a position edit must not reshuffle it."""
+    d = str(tmp_path)
+    create_portfolio(d, "Old")
+    _seed_asset(d, "VTI")
+    before = pd.read_parquet(_get_db(d)._portfolios_path()).set_index("name").loc["Old", "created_at"]
+    _put(d, "Old", PositionInput(ticker="VTI", quantity=1, cost_basis_per_share=1.0))
+    after = pd.read_parquet(_get_db(d)._portfolios_path()).set_index("name").loc["Old", "created_at"]
+    assert after == before
+
+
+def test_put_positions_matches_ticker_case_insensitively(tmp_path) -> None:
+    d = str(tmp_path)
+    create_portfolio(d, "P")
+    _seed_asset(d, "AAPL", asset_type=AssetType.STOCK)
+    detail = _put(d, "P", PositionInput(ticker="aapl", quantity=2, cost_basis_per_share=10.0))
+    assert [p.ticker for p in detail.positions] == ["AAPL"]

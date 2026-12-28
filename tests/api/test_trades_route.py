@@ -4,6 +4,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from src.api.main import app
+from src.models import Asset, AssetType
+from src.services._db import _get_db
 
 
 @pytest.fixture
@@ -41,6 +43,7 @@ def test_oversell_returns_400_with_message(client: TestClient, headers) -> None:
 
 
 def test_backdate_over_opening_balance_returns_400(client: TestClient, headers) -> None:
+    _get_db(headers["X-Data-Dir"]).add_asset(Asset(ticker="AAPL", name="Apple", asset_type=AssetType.STOCK))
     put = client.put(
         "/portfolios/P1/positions",
         json={"positions": [{"ticker": "AAPL", "quantity": 10, "cost_basis_per_share": 100}]},

@@ -53,12 +53,11 @@ class PositionInput(BaseModel):
     ``cost_basis_per_share`` matches the storage convention — never pass
     total cost.
 
-    Asset-side fields (``asset_type``, ``name``, ``sector``, ``currency``)
-    are used to upsert the row in the assets table before the position is
-    saved. If the asset already exists, repeat-supplied values overwrite
-    the stored metadata (idempotent upsert).
-
-    ``asset_type`` accepts any value of ``src.models.AssetType``
+    The asset-side fields (``asset_type``, ``name``, ``sector``, ``currency``)
+    are **ignored** by ``PUT /portfolios/{name}/positions``: that endpoint
+    writes position data only, and every ticker must already be in the
+    security master. They are still accepted so existing clients validate.
+    ``asset_type`` takes any value of ``src.models.AssetType``
     (``Stock``, ``Bond``, ``ETF``, ``Fund``, ``Cash``, ``CD``, ``Crypto``).
     """
 

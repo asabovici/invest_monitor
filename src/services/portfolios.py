@@ -144,34 +144,46 @@ def update_positions(
 ) -> PortfolioDetail:
     """Replace all positions for ``name`` with ``positions`` (PUT semantics).
 
-    For each position, the corresponding asset row is upserted before the
-    position is saved so the assets table stays in sync. An empty list
-    clears the portfolio.
+    Touches position data only. The assets table is never written, so an
+    asset's name, type, sector, currency, income rate, payment frequency and
+    constituents are exactly as the security master has them, and the
+    payload's ``asset_type``/``name``/``sector``/``currency`` are ignored.
+    Tickers are matched case-insensitively. An empty list clears the portfolio.
 
     Raises:
-        ValueError: ``name`` does not exist in ``data_dir``, or an
-            ``asset_type`` value is not a member of ``AssetType``.
+        ValueError: ``name`` does not exist in ``data_dir``, or a ticker is not
+            in the security master (nothing is written in that case).
     """
     db = _get_db(data_dir)
     if name not in db.list_portfolios():
         raise ValueError(f"Portfolio '{name}' does not exist.")
 
-    rebuilt_positions: list[Position] = []
+    assets = db.get_all_assets()
+    stored = {} if assets.empty else assets.set_index("ticker").to_dict("index")
+
+    resolved: list[tuple[str, PositionInput]] = []
+    unknown: list[str] = []
     for p in positions:
-        try:
-            asset_type = AssetType(p.asset_type)
-        except ValueError as exc:
-            raise ValueError(
-                f"Invalid asset_type '{p.asset_type}' for ticker '{p.ticker}'."
-            ) from exc
-        asset = Asset(
-            ticker=p.ticker,
-            asset_type=asset_type,
-            name=p.name or p.ticker,
-            sector=p.sector,
-            currency=p.currency,
+        ticker = p.ticker if p.ticker in stored else p.ticker.upper()
+        if ticker not in stored:
+            unknown.append(ticker)
+        resolved.append((ticker, p))
+    if unknown:
+        raise ValueError(
+            f"Unknown ticker(s): {', '.join(sorted(set(unknown)))}. "
+            "Add them to the security master first."
         )
-        db.add_asset(asset)
+
+    rebuilt_positions: list[Position] = []
+    for ticker, p in resolved:
+        row = stored[ticker]
+        asset = Asset(
+            ticker=ticker,
+            asset_type=AssetType(row["asset_type"]),
+            name=row.get("name") or ticker,
+            sector=row.get("sector") or "",
+            currency=row.get("currency") or "USD",
+        )
         rebuilt_positions.append(
             Position(asset=asset, quantity=p.quantity, cost_basis=p.cost_basis_per_share)
         )
