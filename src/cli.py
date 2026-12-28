@@ -30,7 +30,10 @@ def load(csv_path, name, data_dir):
     from src.services.portfolios import load_portfolio_from_csv
     resolved_name = name or Path(csv_path).stem
     csv_text = Path(csv_path).read_text(encoding="utf-8")
-    detail = load_portfolio_from_csv(data_dir, resolved_name, csv_text)
+    try:
+        detail = load_portfolio_from_csv(data_dir, resolved_name, csv_text)
+    except ValueError as exc:
+        raise click.ClickException(str(exc)) from exc
     click.echo(f"Saved portfolio '{detail.name}' with {len(detail.positions)} positions.")
 
 

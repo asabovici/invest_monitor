@@ -22,6 +22,11 @@ def _not_blank(value: str | None) -> str | None:
     return value
 
 
+def _strip_currency(value):
+    """Strip padding so ``" EUR "`` is stored as ``EUR`` and ``"   "`` is refused (min_length)."""
+    return value.strip() if isinstance(value, str) else value
+
+
 class AssetRow(BaseModel):
     """One asset in the security master.
 
@@ -54,6 +59,7 @@ class CreateAssetRequest(BaseModel):
     payment_frequency: PaymentFrequency = 1
 
     _name = field_validator("name")(_not_blank)
+    _currency = field_validator("currency", mode="before")(_strip_currency)
 
 
 class UpdateAssetRequest(BaseModel):
@@ -70,9 +76,15 @@ class UpdateAssetRequest(BaseModel):
     payment_frequency: PaymentFrequency | None = None
 
     _name = field_validator("name")(_not_blank)
+    _currency = field_validator("currency", mode="before")(_strip_currency)
 
     @model_validator(mode="after")
     def _something_to_change(self) -> "UpdateAssetRequest":
         if not self.model_fields_set:
             raise ValueError("send at least one field to change")
+        # Leave a field out to keep it. An explicit null is not "keep": it would
+        # blank a name or fail on a type, so it is refused.
+        nulled = sorted(f for f in self.model_fields_set if getattr(self, f) is None)
+        if nulled:
+            raise ValueError(f"{', '.join(nulled)} cannot be null; leave the field out to keep it")
         return self

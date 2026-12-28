@@ -64,8 +64,6 @@ export function Portfolios(
     )
   }
 
-  const reload = () => fetchPortfolios(dataDir).then(setList)
-
   const create = (e: React.FormEvent) => {
     e.preventDefault()
     const problem = nameProblem(name)
@@ -73,9 +71,13 @@ export function Portfolios(
     const clean = name.trim()
     setFormError(null); setCreated(null); setCreating(true)
     createPortfolio(clean, dataDir)
-      .then(async () => {
-        setName(''); setCreated(clean)
-        await reload()
+      .then((d) => {
+        // Update the list from the response rather than refetching it: a second
+        // request that failed after the write had succeeded would report an error
+        // for something that worked. `d.name` is the server's spelling (it
+        // normalises accents), which is what the list and the link must use.
+        setName(''); setCreated(d.name)
+        setList((l) => [{ name: d.name, position_count: d.positions.length, total_cost: d.total_cost }, ...(l ?? [])])
         onChanged()
       })
       .catch((err) => setFormError(asError(err).message))
@@ -85,9 +87,9 @@ export function Portfolios(
   const remove = (p: PortfolioSummary) => {
     setDeleteError(null); setDeleting(true)
     deletePortfolio(p.name, dataDir)
-      .then(async () => {
+      .then(() => {
         setConfirming(null); setTyped('')
-        await reload()
+        setList((l) => (l ?? []).filter((x) => x.name !== p.name))
         onChanged(p.name)
       })
       .catch((err) => setDeleteError(asError(err).message))
@@ -192,7 +194,9 @@ export function Portfolios(
           <div className="controls">
             <div className="field">
               <label htmlFor="pf-del-name">Type the portfolio’s name to confirm</label>
-              <input id="pf-del-name" type="text" value={typed} autoComplete="off"
+              {/* autoFocus also scrolls the panel into view; on a long list it
+                  renders below the table and would otherwise look like nothing happened. */}
+              <input id="pf-del-name" type="text" value={typed} autoComplete="off" autoFocus
                      placeholder={confirming.name} disabled={deleting}
                      onChange={(e) => setTyped(e.target.value)} />
             </div>

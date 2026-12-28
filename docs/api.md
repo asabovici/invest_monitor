@@ -34,7 +34,8 @@ The full schema lives at `/openapi.json`. High-level groupings:
 
 | Prefix | Resource |
 |---|---|
-| `/portfolios` | List / detail / create / delete; `POST /load-csv`; `PUT /{name}/positions`; `GET/PUT /{name}/groups`; `GET /{name}/trades` |
+| `/portfolios` | List / detail / create / delete; `POST /load-csv`; `PUT /{name}/positions` (positions only); per-position `POST /{name}/positions`, `PATCH` and `DELETE /{name}/positions/{ticker}`; `GET/PUT /{name}/groups`; `GET /{name}/trades` |
+| `/assets` | Security master: `GET`, `POST`, `PATCH /{ticker}` (no delete) |
 | `/prices` | `GET /latest`, `GET /history`, `POST /collect` (long-running) |
 | `/reports/{kind}/{portfolio}` | `risk`, `exposure`, `income`, `correlation`, `attribution` |
 | `/scenarios` | `GET /stress`, `/mc`, `/regimes` listings; `POST /stress/{portfolio}` |
@@ -45,9 +46,31 @@ The full schema lives at `/openapi.json`. High-level groupings:
 | `/summaries` | List / get / delete; `POST /from-session` |
 | `/trading-graph/runs` | Start / get / resume / end (HITL pause is a real REST step) |
 | `/production` | `/jobs`, `/jobs/{name}/run`, `/run-due`, `/runs`, `/metrics-refresh` |
+| `/dashboard`, `/exposure`, `/risk`, `/income`, `/performance` | Screen-shaped reads for the web front end; each takes an optional `?portfolio=` |
 | `/health` | Liveness probe |
 
 ## Conventions
+
+### What delete and the position routes do
+
+- `DELETE /portfolios/{name}` removes the portfolio **and everything recorded for it**:
+  its positions, its whole trade history, its group memberships, and its stored
+  daily metrics and attribution. There is no backup. A portfolio created later under
+  the same name starts empty.
+- `PUT /portfolios/{name}/positions` replaces positions and writes nothing else:
+  an asset's income rate, payment frequency, sector and constituents are never
+  touched, and a ticker not already in `/assets` is a 400.
+- `POST`, `PATCH` and `DELETE` on `/portfolios/{name}/positions[/{ticker}]` change
+  that one position row only. They record no trade, so a later back-dated trade in
+  that ticker is refused as "outside the ledger". A quantity must be greater than
+  1e-8 and finite.
+- Portfolio names and tickers appear in URL paths and are validated where they
+  enter: a ticker is `[A-Za-z0-9^=._-]{1,32}` and not only dots; a name is at most
+  64 characters, NFC-normalised, and has no `/`, `\`, control, invisible or
+  text-direction characters, and is not `.` or `..`. Names are unique ignoring
+  case and accent form: creating or CSV-importing `tech` while `Tech` exists is a
+  409 that names the stored spelling. Re-importing the exact stored name still
+  replaces it.
 
 ### `X-Data-Dir` header
 

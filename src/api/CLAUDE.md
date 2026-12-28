@@ -188,9 +188,13 @@ also a file name under `prices/`. So both are validated where they enter:
   (`src/services/tickers.py`, the `Ticker` type and `is_valid_ticker`). This
   covers trades, add-position, assets and CSV import (checked before anything
   is written).
-- A portfolio name is stripped, non-empty, at most 64 characters, without `/`,
-  `\` or control characters, and not `.` or `..` (`_clean_name` in
-  `src/services/portfolios.py`).
+- A portfolio name is stripped, NFC-normalised, non-empty, at most 64
+  characters, without `/`, `\`, control, invisible or text-direction
+  characters, and not `.` or `..` (`_clean_name` in
+  `src/services/portfolios.py`). It is also unique ignoring case
+  (`_refuse_lookalike`): `tech` clashes with `Tech` on create and on CSV import
+  (409), while the exact stored spelling still replaces. Reads and deletes stay
+  exact-match.
 
 The dots rule matters because a browser resolves `.` and `..` in a URL before
 sending it: `DELETE /portfolios/P/positions/..` reaches the server as

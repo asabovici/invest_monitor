@@ -114,3 +114,23 @@ def test_create_request_rejects_bad_input(kwargs) -> None:
 def test_update_request_rejects_bad_input(kwargs) -> None:
     with pytest.raises(ValidationError):
         UpdateAssetRequest(**kwargs)
+
+
+# ── deferred minors: explicit nulls and blank currency ───────────────────────
+
+@pytest.mark.parametrize("field", ["name", "asset_type", "currency", "sector", "income_rate", "payment_frequency"])
+def test_update_refuses_an_explicit_null(field) -> None:
+    with pytest.raises(ValidationError):
+        UpdateAssetRequest(**{field: None})
+
+
+def test_update_with_a_field_left_out_is_still_fine() -> None:
+    assert UpdateAssetRequest(sector="Tech").sector == "Tech"
+
+
+@pytest.mark.parametrize("cls,extra", [(CreateAssetRequest, dict(ticker="X", name="n", asset_type="Stock")),
+                                        (UpdateAssetRequest, {})])
+def test_a_currency_of_spaces_is_refused_and_padding_is_stripped(cls, extra) -> None:
+    with pytest.raises(ValidationError):
+        cls(currency="   ", **extra)
+    assert cls(currency=" EUR ", **extra).currency == "EUR"

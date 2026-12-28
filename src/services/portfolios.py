@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import io
 import tempfile
+import unicodedata
 from pathlib import Path
 
 import pandas as pd
@@ -88,6 +89,14 @@ def _detail_from_portfolio(portfolio: Portfolio) -> PortfolioDetail:
 
 _MAX_NAME_LENGTH = 64
 
+# Characters that render as nothing, or reorder the text around them, so two
+# different names can look identical (or one can read as another). Zero-width
+# joiners and non-joiners are NOT here: emoji sequences and some scripts need them.
+_INVISIBLE_IN_NAMES = frozenset(
+    [0x00AD, 0x061C, 0x200B, 0x200E, 0x200F, 0x2028, 0x2029, 0x2060, 0xFEFF]
+    + list(range(0x202A, 0x202F)) + list(range(0x2066, 0x206A))
+)
+
 
 def _clean_name(name: str | None) -> str:
     """Strip and validate a new portfolio name.
@@ -98,16 +107,40 @@ def _clean_name(name: str | None) -> str:
     ``DELETE /``), and control characters are never intended. Everything else, including spaces, ``&``, ``%``, ``#``
     and ``?``, is fine because clients percent-encode it.
     """
-    name = (name or "").strip()
+    # NFC, so a composed and a decomposed "é" are the same name.
+    name = unicodedata.normalize("NFC", (name or "").strip())
     if not name:
         raise ValueError("Portfolio name is required.")
     if name in (".", ".."):
         raise ValueError("Portfolio name cannot be . or .. (a URL resolves them as path steps).")
     if any(c in "/\\" or ord(c) < 32 or ord(c) == 127 for c in name):
         raise ValueError("Portfolio name cannot contain / or \\ or control characters.")
+    if any(ord(c) in _INVISIBLE_IN_NAMES for c in name):
+        raise ValueError("Portfolio name cannot contain invisible or text-direction characters.")
     if len(name) > _MAX_NAME_LENGTH:
         raise ValueError(f"Portfolio name is limited to {_MAX_NAME_LENGTH} characters.")
     return name
+
+
+def _fold(name: str) -> str:
+    """The key two names must not share: normalised, then case-folded (so ``ß`` == ``ss``)."""
+    return unicodedata.normalize("NFC", name).casefold()
+
+
+def _refuse_lookalike(db, name: str) -> None:
+    """Refuse ``name`` if it differs from a stored portfolio only by case.
+
+    ``Tech`` and ``tech`` would otherwise be two portfolios that read as one, and
+    a CSV import into the wrong spelling would silently start a second account
+    instead of replacing the first. An exact match is not a look-alike: reloading
+    the same name replaces it, as before.
+    """
+    for existing in db.list_portfolios():
+        if existing != name and _fold(existing) == _fold(name):
+            raise ValueError(
+                f"Portfolio '{existing}' already exists (names are not case-sensitive). "
+                f"Use '{existing}', or pick a different name."
+            )
 
 
 def create_portfolio(data_dir: str, name: str) -> PortfolioDetail:
@@ -115,12 +148,14 @@ def create_portfolio(data_dir: str, name: str) -> PortfolioDetail:
 
     Raises:
         ValueError: ``name`` is empty, contains ``/``, ``\\`` or a control character,
-            is over 64 characters, or a portfolio with that name already exists.
+            is over 64 characters, or a portfolio with that name already exists
+            (ignoring case: ``tech`` clashes with ``Tech``).
     """
     name = _clean_name(name)
     db = _get_db(data_dir)
     if name in db.list_portfolios():
         raise ValueError(f"Portfolio '{name}' already exists.")
+    _refuse_lookalike(db, name)
     db.save_portfolio(Portfolio(name=name, positions=[]))
     return _detail_from_portfolio(db.get_portfolio(name))
 
@@ -174,7 +209,8 @@ def load_portfolio_from_csv(
     ``Ingester`` behaviour).
 
     Raises:
-        ValueError: ``name`` or ``csv_text`` is empty, or a ticker is invalid.
+        ValueError: ``name`` or ``csv_text`` is empty, a ticker is invalid, or ``name``
+            differs only by case from an existing portfolio.
     """
     name = _clean_name(name)
     if not (csv_text or "").strip():
@@ -182,6 +218,7 @@ def load_portfolio_from_csv(
     _check_csv_tickers(csv_text)
 
     db = _get_db(data_dir)
+    _refuse_lookalike(db, name)
     with tempfile.NamedTemporaryFile(
         mode="w", suffix=".csv", delete=False, encoding="utf-8"
     ) as tmp:
