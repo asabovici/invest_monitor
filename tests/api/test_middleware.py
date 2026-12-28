@@ -21,7 +21,7 @@ def test_small_request_passes_through(client: TestClient, tmp_path) -> None:
     assert r.status_code == 201
 
 
-def test_content_length_above_cap_returns_413(client: TestClient) -> None:
+def test_content_length_above_cap_returns_413(client: TestClient, tmp_path) -> None:
     """An advertised Content-Length above the cap is rejected without reading the body."""
     big_payload = json.dumps({
         "name": "x",
@@ -33,13 +33,14 @@ def test_content_length_above_cap_returns_413(client: TestClient) -> None:
         headers={
             "Content-Type": "application/json",
             "Content-Length": str(len(big_payload)),
+            "X-Data-Dir": str(tmp_path),  # never fall back to the real data/ dir
         },
     )
     assert r.status_code == 413
     assert "exceeds" in r.json()["detail"]
 
 
-def test_chunked_upload_above_cap_returns_413(client: TestClient) -> None:
+def test_chunked_upload_above_cap_returns_413(client: TestClient, tmp_path) -> None:
     """Chunked / streaming uploads (no Content-Length) also hit the cap.
 
     Exercises the receive-wrapper branch: when httpx sends ``content=`` as
@@ -62,7 +63,9 @@ def test_chunked_upload_above_cap_returns_413(client: TestClient) -> None:
     r = client.post(
         "/portfolios/load-csv",
         content=body_iter(),
-        headers={"Content-Type": "application/json"},
+        # X-Data-Dir is mandatory in tests: without it this request reaches the
+        # handler against the real data/ dir (it created a portfolio "x" there).
+        headers={"Content-Type": "application/json", "X-Data-Dir": str(tmp_path)},
     )
     assert r.status_code == 413
     assert "exceeds" in r.json()["detail"]
