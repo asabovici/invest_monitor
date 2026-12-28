@@ -3,6 +3,25 @@
 Rows come from the spec's "Screen inventory to deliver". Status after plan 1
 (2026-12-27). `plan N` says which later plan owns the work.
 
+## Verified in plan 2 (Trades)
+
+Run in headless Chromium against a **scratch copy of the demo dataset** (the API
+started from a temp working directory, so the app's "Live" button wrote to the
+copy). The real `data/` and the tracked `data_demo/` were checksummed before and
+after and did not change.
+
+- Unscoped shows the "Pick a portfolio" card; an empty ledger shows "No trades yet".
+- A lowercase ticker (`tstx`) is recorded as `TSTX`, added to the security master as a Stock, and a second `TsTx` buy lands on the same position.
+- Amounts show cents and the date shows the date entered (`Dec 27, 2026`). The first run caught two defects: the shared `usd()` rounded `$12.50` to `$13`, and `new Date('YYYY-MM-DD')` showed the previous day west of Greenwich. Trades uses its own formatters.
+- An oversell returns 400 and shows "cannot sell 100 TSTX: only 5 held at that point"; the ledger is unchanged.
+- A bad ticker is caught in the form and sends no request. A replayed FastAPI 422 body shows `ticker: String should match pattern ...`, not `[object Object]`.
+- A partial sell is accepted and the latest same-day entry is listed first. Resulting position: 1 share at 15.50, as expected from 5 at 15.50.
+- No horizontal page overflow at 400 px; no page errors.
+
+Behaviour changes to `POST /trades` (also in the plan): back-dated trades are applied in date order; an oversell, or a back-dated trade over an opening balance, is refused with a 400; tickers are upper-cased; unknown tickers are added as a Stock.
+
+Not covered here: correcting or deleting a trade (needs a new router around the Data Agent's staged changes), fees and currency (the ledger has neither), and cash movement on a trade (none).
+
 ## Verified in plan 1
 
 Run against the live dataset in headless Chromium, with the app served by
@@ -88,5 +107,5 @@ return was not compared with Streamlit.
 | Income tab | 2954-3038 | Income | ported |
 | Positions tab (edit, delete, add) | 3039-3152 | none | todo (plan 2; add needs API) |
 | Security Master tab | 3153-3257 | none | todo (plan 2; needs API) |
-| Trades tab (record, history) | 3258-3374 | none | todo (plan 2; trade-recording fixes first) |
+| Trades tab (record, history) | 3258-3374 | `views/Trades.tsx` | ported, verified (plan 2); corrections still todo |
 | Look-through tab (holdings upload, profiles) | 3375-3655 | none | todo (plan 2; needs API) |

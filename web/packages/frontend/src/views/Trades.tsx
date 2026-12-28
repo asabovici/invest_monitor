@@ -3,12 +3,27 @@ import {
   ApiError, fetchTrades, recordTrade,
   type TradeRow,
 } from '../api'
-import { shortDate, usd } from '../lib'
 import { NeedsPortfolio } from '../components/NeedsPortfolio'
 
 /** Mirrors `src/services/tickers.py`. Checked here only so a typo is caught
  *  before the round trip; the API stays the authority. */
 const TICKER = /^[A-Za-z0-9^=._-]{1,32}$/
+
+/** A ledger shows exact amounts: `usd()` in lib.ts rounds to whole dollars,
+ *  which would print a $12.50 fill as $13. */
+const cents = new Intl.NumberFormat('en-US', {
+  style: 'currency', currency: 'USD', minimumFractionDigits: 2, maximumFractionDigits: 2,
+})
+const money = (n: number) => cents.format(n)
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+/** `YYYY-MM-DD` → `Dec 27, 2026`, read from the string's own parts. Going
+ *  through `new Date(iso)` parses it as UTC midnight and shows the previous
+ *  day in any timezone west of Greenwich. The year is kept: a ledger spans years. */
+const tradeDate = (iso: string) => {
+  const [y, m, d] = iso.split('-').map(Number)
+  return `${MONTHS[m - 1]} ${d}, ${y}`
+}
 
 const today = () => {
   const d = new Date()
@@ -172,12 +187,12 @@ export function Trades(
               <tbody>
                 {rows.map((r) => (
                   <tr key={r.trade_id}>
-                    <td>{shortDate(r.trade_date, true)}</td>
+                    <td>{tradeDate(r.trade_date)}</td>
                     <td style={{ fontWeight: 600 }}>{r.ticker}</td>
                     <td className={r.side === 'BUY' ? 'up' : 'down'}>{r.side}</td>
                     <td className="r num">{r.quantity.toLocaleString('en-US', { maximumFractionDigits: 6 })}</td>
-                    <td className="r num">{usd(r.trade_price)}</td>
-                    <td className="r num">{usd(r.quantity * r.trade_price)}</td>
+                    <td className="r num">{money(r.trade_price)}</td>
+                    <td className="r num">{money(r.quantity * r.trade_price)}</td>
                   </tr>
                 ))}
               </tbody>
