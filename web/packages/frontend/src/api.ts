@@ -50,6 +50,21 @@ export class ApiError extends Error {
   }
 }
 
+/** One URL path segment, safe to splice into a path.
+ *
+ *  `encodeURIComponent` is not enough: it leaves `.` alone, and a browser
+ *  resolves `.` and `..` before sending, so `/portfolios/P/positions/..`
+ *  would go out as `/portfolios/P` (a DELETE there removes the portfolio).
+ *  Percent-encoding the dots does not help either, since URL parsers treat
+ *  `%2e%2e` as `..` too. So refuse them. The server refuses such names and
+ *  tickers as well; this keeps a stored one from ever being addressed. */
+const seg = (value: string): string => {
+  if (value === '.' || value === '..') {
+    throw new ApiError(400, `“${value}” can’t be used as a name or ticker in a URL.`)
+  }
+  return encodeURIComponent(value)
+}
+
 async function get<T>(path: string, dataDir?: string): Promise<T> {
   let res: Response
   try {
@@ -260,9 +275,9 @@ export interface AttributionReport {
   top_detractors: AttributionContributor[]
 }
 
-export const fetchAttribution = (portfolio: string, dataDir?: string, topN = 10) =>
+export const fetchAttribution = async (portfolio: string, dataDir?: string, topN = 10) =>
   get<AttributionReport>(
-    `/reports/attribution/${encodeURIComponent(portfolio)}${qs({ top_n: topN })}`,
+    `/reports/attribution/${seg(portfolio)}${qs({ top_n: topN })}`,
     dataDir,
   )
 
@@ -334,9 +349,9 @@ export interface StressTestResult {
 export const fetchStressScenarios = (dataDir?: string) =>
   get<StressScenarioInfo[]>('/scenarios/stress', dataDir)
 
-export const runStress = (portfolio: string, scenarioId: string, dataDir?: string) =>
+export const runStress = async (portfolio: string, scenarioId: string, dataDir?: string) =>
   post<StressTestResult>(
-    `/scenarios/stress/${encodeURIComponent(portfolio)}`,
+    `/scenarios/stress/${seg(portfolio)}`,
     { scenario_id: scenarioId },
     dataDir,
   )
@@ -347,8 +362,8 @@ export interface CorrelationReport {
   matrix: Record<string, Record<string, number>>
 }
 
-export const fetchCorrelation = (portfolio: string, dataDir?: string) =>
-  get<CorrelationReport>(`/reports/correlation/${encodeURIComponent(portfolio)}`, dataDir)
+export const fetchCorrelation = async (portfolio: string, dataDir?: string) =>
+  get<CorrelationReport>(`/reports/correlation/${seg(portfolio)}`, dataDir)
 
 export interface TradeRow {
   trade_id: number
@@ -408,31 +423,31 @@ export interface UpdatePositionBody {
   cost_basis_per_share?: number
 }
 
-export const fetchPortfolioDetail = (name: string, dataDir?: string) =>
-  get<PortfolioDetail>(`/portfolios/${encodeURIComponent(name)}`, dataDir)
+export const fetchPortfolioDetail = async (name: string, dataDir?: string) =>
+  get<PortfolioDetail>(`/portfolios/${seg(name)}`, dataDir)
 
 export const createPortfolio = (name: string, dataDir?: string) =>
   post<PortfolioDetail>('/portfolios', { name }, dataDir)
 
 /** Removes the portfolio and everything recorded for it. Irreversible. */
-export const deletePortfolio = (name: string, dataDir?: string) =>
-  del<void>(`/portfolios/${encodeURIComponent(name)}`, dataDir)
+export const deletePortfolio = async (name: string, dataDir?: string) =>
+  del<void>(`/portfolios/${seg(name)}`, dataDir)
 
-export const addPosition = (portfolio: string, body: AddPositionBody, dataDir?: string) =>
-  post<PortfolioDetail>(`/portfolios/${encodeURIComponent(portfolio)}/positions`, body, dataDir)
+export const addPosition = async (portfolio: string, body: AddPositionBody, dataDir?: string) =>
+  post<PortfolioDetail>(`/portfolios/${seg(portfolio)}/positions`, body, dataDir)
 
-export const updatePosition = (
+export const updatePosition = async (
   portfolio: string, ticker: string, body: UpdatePositionBody, dataDir?: string,
 ) =>
   patch<PortfolioDetail>(
-    `/portfolios/${encodeURIComponent(portfolio)}/positions/${encodeURIComponent(ticker)}`,
+    `/portfolios/${seg(portfolio)}/positions/${seg(ticker)}`,
     body,
     dataDir,
   )
 
-export const deletePosition = (portfolio: string, ticker: string, dataDir?: string) =>
+export const deletePosition = async (portfolio: string, ticker: string, dataDir?: string) =>
   del<PortfolioDetail>(
-    `/portfolios/${encodeURIComponent(portfolio)}/positions/${encodeURIComponent(ticker)}`,
+    `/portfolios/${seg(portfolio)}/positions/${seg(ticker)}`,
     dataDir,
   )
 
@@ -466,5 +481,5 @@ export const fetchAssets = (dataDir?: string) => get<AssetList>('/assets', dataD
 export const createAsset = (body: CreateAssetBody, dataDir?: string) =>
   post<AssetRow>('/assets', body, dataDir)
 
-export const updateAsset = (ticker: string, body: UpdateAssetBody, dataDir?: string) =>
-  patch<AssetRow>(`/assets/${encodeURIComponent(ticker)}`, body, dataDir)
+export const updateAsset = async (ticker: string, body: UpdateAssetBody, dataDir?: string) =>
+  patch<AssetRow>(`/assets/${seg(ticker)}`, body, dataDir)

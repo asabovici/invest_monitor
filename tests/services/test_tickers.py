@@ -62,3 +62,41 @@ def test_position_input_rejects_path_like_ticker():
 def test_risk_endpoint_is_rate_limited():
     """/risk runs up to 60 years x 20,000 simulations; it must share the long-running budget."""
     assert _is_limited("/risk")
+
+
+# ── dot-only names are path segments, not names ──────────────────────────────
+# A browser resolves `.` and `..` in a URL before sending it, so
+# DELETE /portfolios/P/positions/.. reaches the server as DELETE /portfolios/P
+# and would delete the whole portfolio.
+
+from src.services.portfolios import create_portfolio
+from src.services.schemas.asset import CreateAssetRequest
+from src.services.schemas.portfolio import AddPositionRequest
+
+
+@pytest.mark.parametrize("dots", [".", "..", "..."])
+def test_dot_only_tickers_are_refused_everywhere(tmp_path, dots):
+    with pytest.raises(ValidationError):
+        AddPositionRequest(ticker=dots, quantity=1, cost_basis_per_share=1)
+    with pytest.raises(ValidationError):
+        CreateAssetRequest(ticker=dots, name="n", asset_type="Stock")
+    with pytest.raises(ValidationError):
+        RecordTradeRequest(portfolio_name="P", ticker=dots, side="BUY", quantity=1,
+                           trade_price=1, trade_date=dt.date(2024, 1, 2))
+    assert price_path(str(tmp_path), dots) is None
+
+
+@pytest.mark.parametrize("ticker", ["A.B", ".A", "A.", "BF.B", "..A", "A.."])
+def test_tickers_with_dots_among_other_characters_still_work(tmp_path, ticker):
+    assert AddPositionRequest(ticker=ticker, quantity=1, cost_basis_per_share=1).ticker == ticker
+    assert price_path(str(tmp_path), ticker) is not None
+
+
+@pytest.mark.parametrize("name", [".", "..", " .. "])
+def test_dot_only_portfolio_names_are_refused(tmp_path, name):
+    with pytest.raises(ValueError, match="cannot be . or .."):
+        create_portfolio(str(tmp_path), name)
+
+
+def test_a_name_with_dots_among_other_characters_is_fine(tmp_path):
+    assert create_portfolio(str(tmp_path), "v1..2").name == "v1..2"

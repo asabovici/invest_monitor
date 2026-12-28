@@ -89,13 +89,16 @@ def _clean_name(name: str | None) -> str:
     """Strip and validate a new portfolio name.
 
     A name ends up in URL paths (``/portfolios/{name}``) and in the hash route,
-    so a ``/`` or ``\\`` would make it unreachable, and control characters
-    are never intended. Everything else, including spaces, ``&``, ``%``, ``#``
+    so a ``/`` or ``\\`` would make it unreachable, ``.`` and ``..`` would be
+    resolved by the browser as path steps (``DELETE /portfolios/..`` is
+    ``DELETE /``), and control characters are never intended. Everything else, including spaces, ``&``, ``%``, ``#``
     and ``?``, is fine because clients percent-encode it.
     """
     name = (name or "").strip()
     if not name:
         raise ValueError("Portfolio name is required.")
+    if name in (".", ".."):
+        raise ValueError("Portfolio name cannot be . or .. (a URL resolves them as path steps).")
     if any(c in "/\\" or ord(c) < 32 or ord(c) == 127 for c in name):
         raise ValueError("Portfolio name cannot contain / or \\ or control characters.")
     if len(name) > _MAX_NAME_LENGTH:

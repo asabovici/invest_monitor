@@ -7,7 +7,8 @@ import { NeedsPortfolio } from '../components/NeedsPortfolio'
 
 /** Mirrors `src/services/tickers.py`. Checked here only so a typo is caught
  *  before the round trip; the API stays the authority. */
-const TICKER = /^[A-Za-z0-9^=._-]{1,32}$/
+// No lookahead on the server (pydantic), so the all-dots rule is part of this pattern here.
+const TICKER = /^(?!\.+$)[A-Za-z0-9^=._-]{1,32}$/
 
 /** A ledger shows exact amounts: `usd()` in lib.ts rounds to whole dollars,
  *  which would print a $12.50 fill as $13. */

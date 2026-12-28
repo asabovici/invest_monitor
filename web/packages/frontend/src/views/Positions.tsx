@@ -7,7 +7,8 @@ import {
 import { NeedsPortfolio } from '../components/NeedsPortfolio'
 
 /** Mirrors `src/services/tickers.py`; the API stays the authority. */
-const TICKER = /^[A-Za-z0-9^=._-]{1,32}$/
+// No lookahead on the server (pydantic), so the all-dots rule is part of this pattern here.
+const TICKER = /^(?!\.+$)[A-Za-z0-9^=._-]{1,32}$/
 
 /** Exact amounts: `usd()` in lib.ts rounds to whole dollars. */
 const cents = new Intl.NumberFormat('en-US', {

@@ -83,6 +83,14 @@ decides what the rail offers.
   404 (no such portfolio) and 400 (real but empty) reachable on every
   screen, so the "start it with `invest-monitor serve`" hint renders only
   when `status === 0`. Keep that guard when editing an error card.
+- **Build every URL path segment with `seg()` in `api.ts`, never a bare
+  `encodeURIComponent`.** It leaves `.` alone, and a browser resolves `.` and
+  `..` before sending, so `DELETE /portfolios/P/positions/..` reaches the server
+  as `DELETE /portfolios/P` and removes the whole portfolio (`%2e%2e` resolves
+  the same way). `seg()` refuses them, the server refuses dot-only tickers and
+  portfolio names, and `tests/test_web_api_paths.py` fails on a stray
+  `encodeURIComponent`. Helpers that use `seg()` are `async` so the refusal is a
+  rejected promise, not a synchronous throw out of a click handler.
 - **`erasableSyntaxOnly` is on.** No constructor parameter properties
   (`constructor(readonly x: number)`), and React 19 has no global `JSX`
   namespace — import `ReactNode` instead of writing `JSX.Element`.
