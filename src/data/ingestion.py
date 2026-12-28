@@ -17,6 +17,9 @@ class Ingester:
         Expected CSV columns: Ticker, Name, Type, Quantity, CostBasis, Currency, Sector
         Optional: ConstituentTickers, ConstituentWeights (comma separated)
 
+        Re-importing a ticker already in the security master keeps its income
+        rate, payment frequency and (when the row gives none) constituents.
+
         portfolio_name defaults to the CSV filename stem if not provided.
         """
         if not portfolio_name:
@@ -34,13 +37,22 @@ class Ingester:
                 for t, w in zip(tickers, weights):
                     constituents.append(Constituent(ticker=t.strip().upper(), weight=w))
 
+            ticker = str(row["Ticker"]).strip().upper()
+            # A CSV has no income columns and usually no constituents. For a ticker
+            # the security master already knows, keep what the CSV cannot express
+            # instead of resetting it (add_asset rewrites the whole row). The columns
+            # the CSV does carry (name, type, currency, sector) still follow it.
+            stored = self.db.get_asset(ticker)
+
             asset = Asset(
-                ticker=str(row["Ticker"]).strip().upper(),
+                ticker=ticker,
                 name=row["Name"],
                 asset_type=AssetType(row["Type"]),
                 currency=row.get("Currency", "USD"),
                 sector=row.get("Sector"),
-                constituents=constituents,
+                income_rate=stored.income_rate if stored else 0.0,
+                payment_frequency=stored.payment_frequency if stored else 1,
+                constituents=constituents or (stored.constituents if stored else []),
             )
 
             self.db.add_asset(asset)

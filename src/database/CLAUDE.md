@@ -36,6 +36,7 @@ on first call via `_init_store`):
 | Method | Purpose | Reducer-style? |
 |---|---|---|
 | `add_asset(asset)` | Upsert one row in `assets.parquet` (and constituents) | Yes — last-write-wins on `ticker` |
+| `get_asset(ticker)` | One stored asset with its constituents, or `None` | Exact ticker match |
 | `save_portfolio(portfolio)` | Upsert portfolio metadata + **replace** all its positions | Replace semantics |
 | `list_portfolios()` | DuckDB query, newest-first by `created_at` | — |
 | `get_portfolio(name)` | DuckDB join positions + assets + constituents → domain `Portfolio` | Raises `ValueError` if missing |

@@ -17,6 +17,7 @@ from src.collector import Collector
 from src.database import Database
 from src.models import Asset, AssetType, Position, Portfolio
 from src.reporting import ReportingEngine
+from src.services.tickers import stored_ticker
 
 # Map yfinance quoteType → our AssetType enum
 _YF_TYPE_MAP = {
@@ -176,8 +177,9 @@ def create_research_skills(db: Database, engine: ReportingEngine) -> List:
     @beta_tool
     def fetch_asset_prices(tickers_csv: str, period: str = "1y") -> str:
         """Download historical price data for one or more tickers from Yahoo Finance
-        and store it in the local database. Also saves asset metadata (name, sector,
-        type) so the tickers can be used in simulations.
+        and store it in the local database. For a ticker not yet in the security
+        master it also saves asset metadata (name, sector, type) so it can be used in
+        simulations; a ticker already there keeps its stored asset unchanged.
 
         Call this before simulate_allocation for any tickers not yet in the database.
 
@@ -198,18 +200,26 @@ def create_research_skills(db: Database, engine: ReportingEngine) -> List:
                     continue
                 db.save_prices(ticker, data)
 
-                # Fetch and store asset metadata
-                info = yf.Ticker(ticker).info or {}
-                quote_type = info.get("quoteType", "EQUITY")
-                asset_type = _YF_TYPE_MAP.get(quote_type, AssetType.STOCK)
-                asset = Asset(
-                    ticker=ticker,
-                    name=info.get("longName") or info.get("shortName", ticker),
-                    asset_type=asset_type,
-                    currency=info.get("currency", "USD"),
-                    sector=info.get("sector") or info.get("category"),
-                )
-                db.add_asset(asset)
+                # Asset metadata comes from Yahoo only for a ticker the security
+                # master does not hold. add_asset rewrites the whole row, so doing
+                # it for a held asset reset its income rate, payment frequency and
+                # constituents, and Yahoo's quote type (Stock by default) could
+                # turn a Bond or CD into a Stock. A held asset is left as stored.
+                stored = db.get_asset(stored_ticker(set(db.get_all_tickers()), ticker))
+                if stored is not None:
+                    asset = stored
+                else:
+                    info = yf.Ticker(ticker).info or {}
+                    quote_type = info.get("quoteType", "EQUITY")
+                    asset_type = _YF_TYPE_MAP.get(quote_type, AssetType.STOCK)
+                    asset = Asset(
+                        ticker=ticker,
+                        name=info.get("longName") or info.get("shortName", ticker),
+                        asset_type=asset_type,
+                        currency=info.get("currency", "USD"),
+                        sector=info.get("sector") or info.get("category"),
+                    )
+                    db.add_asset(asset)
 
                 results[ticker] = {
                     "status": "ok",

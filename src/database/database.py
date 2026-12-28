@@ -153,6 +153,33 @@ class Database:
             constituents_df = pd.concat([constituents_df, new_constituents], ignore_index=True)
         constituents_df.to_parquet(self._constituents_path(), index=False)
 
+    def get_asset(self, ticker: str) -> Optional[Asset]:
+        """The stored asset for ``ticker`` with its constituents, or ``None``.
+
+        Exact match on ``ticker`` (callers that accept user input resolve case
+        first, see ``src.services.tickers.stored_ticker``).
+        """
+        assets_df = self.get_all_assets()
+        match = assets_df[assets_df["ticker"] == ticker]
+        if match.empty:
+            return None
+        row = match.iloc[0]
+        constituents_df = pd.read_parquet(self._constituents_path())
+        mine = constituents_df[constituents_df["parent_ticker"] == ticker]
+        return Asset(
+            ticker=str(row["ticker"]),
+            name=str(row["name"]),
+            asset_type=AssetType(row["asset_type"]),
+            currency=str(row["currency"]),
+            sector=str(row["sector"]),
+            income_rate=float(row["income_rate"]),
+            payment_frequency=int(row["payment_frequency"]),
+            constituents=[
+                Constituent(ticker=str(c.constituent_ticker), weight=float(c.weight))
+                for c in mine.itertuples()
+            ],
+        )
+
     def get_all_tickers(self) -> List[str]:
         return pd.read_parquet(self._assets_path())["ticker"].tolist()
 
