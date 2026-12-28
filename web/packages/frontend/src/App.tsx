@@ -7,6 +7,7 @@ import { Exposure } from './views/Exposure'
 import { Holdings } from './views/Holdings'
 import { Income } from './views/Income'
 import { Performance } from './views/Performance'
+import { Positions } from './views/Positions'
 import { Projection } from './views/Projection'
 import { Risk } from './views/Risk'
 import { Stress } from './views/Stress'
@@ -14,11 +15,11 @@ import { Trades } from './views/Trades'
 
 type View =
   | 'dashboard' | 'holdings' | 'performance' | 'attribution'
-  | 'exposure' | 'risk' | 'correlation' | 'stress' | 'projection' | 'income' | 'trades'
+  | 'exposure' | 'risk' | 'correlation' | 'stress' | 'projection' | 'income' | 'trades' | 'positions'
 
 const VIEWS: View[] = [
   'dashboard', 'holdings', 'performance', 'attribution', 'exposure', 'risk',
-  'correlation', 'stress', 'projection', 'income', 'trades',
+  'correlation', 'stress', 'projection', 'income', 'trades', 'positions',
 ]
 
 /** `null` means every portfolio — the default, and what the API serves when
@@ -102,13 +103,17 @@ const NAV: { id: View; label: string; icon: ReactNode }[] = [
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
       <path d="M4 8h13M13 4l4 4-4 4" /><path d="M20 16H7M11 12l-4 4 4 4" />
     </svg>) },
+  { id: 'positions', label: 'Positions', icon: (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+      <path d="M4 20h4V10H4zM10 20h4V4h-4zM16 20h4v-7h-4z" />
+    </svg>) },
 ]
 
 const TITLES: Record<View, string> = {
   dashboard: 'Portfolio', holdings: 'Holdings', performance: 'Performance',
   attribution: 'Attribution', exposure: 'Exposure', risk: 'Risk',
   correlation: 'Correlation', stress: 'Stress test', projection: 'Projection', income: 'Income',
-  trades: 'Trades',
+  trades: 'Trades', positions: 'Positions',
 }
 
 const AllIcon = (
@@ -222,6 +227,8 @@ export default function App() {
           <Projection {...props} />
         ) : route.view === 'trades' ? (
           <Trades key={`${dataDir}|${route.portfolio ?? ''}`} {...props} />
+        ) : route.view === 'positions' ? (
+          <Positions key={`${dataDir}|${route.portfolio ?? ''}`} {...props} />
         ) : (
           <Income {...props} />
         )}
