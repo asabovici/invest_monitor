@@ -82,7 +82,7 @@ export default defineConfig({
     // tests/test_frontend_proxy.py enforces it.
     proxy: Object.fromEntries(
       ['/dashboard', '/exposure', '/risk', '/income', '/performance', '/portfolios', '/prices', '/reports',
-       '/scenarios', '/benchmarks', '/groups', '/trades', '/agents',
+       '/scenarios', '/benchmarks', '/groups', '/trades', '/assets', '/agents',
        '/summaries', '/production', '/trading-graph', '/health']
         .map((p) => [p, { target: process.env.VITE_API_URL ?? 'http://127.0.0.1:8000', changeOrigin: true }]),
     ),

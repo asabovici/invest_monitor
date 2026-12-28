@@ -1,0 +1,77 @@
+"""Security master service: list, add and edit assets.
+
+There is no delete: an asset in use would orphan the positions and trades that
+name it, and Streamlit has none either. Editing writes the one asset's row
+only; the constituents of a composite fund are not touched.
+"""
+
+from __future__ import annotations
+
+from src.models import Asset
+from src.services._db import _get_db
+from src.services.schemas.asset import (
+    AssetList,
+    AssetRow,
+    CreateAssetRequest,
+    UpdateAssetRequest,
+)
+
+
+def _to_row(r) -> AssetRow:
+    return AssetRow(
+        ticker=str(r["ticker"]),
+        name=str(r["name"]),
+        asset_type=str(r["asset_type"]),
+        currency=str(r["currency"]),
+        sector=str(r["sector"]),
+        income_rate=float(r["income_rate"]),
+        payment_frequency=int(r["payment_frequency"]),
+    )
+
+
+def list_assets(data_dir: str) -> AssetList:
+    """Every asset, sorted by ticker."""
+    df = _get_db(data_dir).get_all_assets()
+    if df.empty:
+        return AssetList(assets=[])
+    return AssetList(assets=[_to_row(r) for _, r in df.sort_values("ticker").iterrows()])
+
+
+def create_asset(data_dir: str, body: CreateAssetRequest) -> AssetRow:
+    """Add an asset. Raises ``ValueError`` ("already exists") if the ticker is taken, in any case."""
+    db = _get_db(data_dir)
+    ticker = body.ticker.upper()
+    existing = db.get_all_assets()
+    if not existing.empty and ticker in {t.upper() for t in existing["ticker"]}:
+        raise ValueError(f"Asset '{ticker}' already exists.")
+    db.add_asset(Asset(
+        ticker=ticker,
+        name=body.name,
+        asset_type=body.asset_type,
+        currency=body.currency,
+        sector=body.sector,
+        income_rate=body.income_rate,
+        payment_frequency=body.payment_frequency,
+    ))
+    return _to_row(db.get_all_assets().set_index("ticker", drop=False).loc[ticker])
+
+
+def update_asset(data_dir: str, ticker: str, body: UpdateAssetRequest) -> AssetRow:
+    """Change the fields sent on one asset. Raises ``ValueError`` ("does not exist") if unknown."""
+    db = _get_db(data_dir)
+    df = db.get_all_assets()
+    stored = ticker if (not df.empty and ticker in set(df["ticker"])) else ticker.upper()
+    if df.empty or stored not in set(df["ticker"]):
+        raise ValueError(f"Asset '{ticker.upper()}' does not exist.")
+
+    changes = body.model_dump(exclude_unset=True)
+    if "asset_type" in changes:
+        changes["asset_type"] = changes["asset_type"].value
+    at = df.index[df["ticker"] == stored]
+    for column, value in changes.items():
+        df.loc[at, column] = value
+    db.update_assets_direct(df)
+    return _to_row(db.get_all_assets().set_index("ticker", drop=False).loc[stored])
+
+
+__all__ = ["list_assets", "create_asset", "update_asset"]

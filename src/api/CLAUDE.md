@@ -16,6 +16,7 @@ src/api/
 ├── rate_limit.py        # Opt-in token-bucket rate limit (env-var-gated)
 ├── routers/             # One file per resource
 │   ├── agents.py
+│   ├── assets.py
 │   ├── dashboard.py
 │   ├── exposure.py
 │   ├── income.py
@@ -43,6 +44,7 @@ the authoritative list. High-level groupings:
 | Prefix | What it covers |
 |---|---|
 | `/portfolios` | List / detail, create / delete / load-csv / update-positions, per-position `POST {name}/positions` (add, blends cost), `PATCH` and `DELETE {name}/positions/{ticker}`, plus convenience `{name}/groups` and `{name}/trades` reads |
+| `/assets` | Security master: list, add (`POST`), edit one asset (`PATCH {ticker}`); no delete |
 | `/prices` | `/latest`, `/history`, `/collect` (long-running) |
 | `/reports/{kind}/{portfolio}` | `risk`, `exposure`, `income`, `correlation`, `attribution` |
 | `/scenarios` | `/stress`, `/mc`, `/regimes` listings; `POST /stress/{portfolio}` runs |

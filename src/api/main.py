@@ -14,6 +14,7 @@ from src.api.middleware import DEFAULT_MAX_BODY_BYTES, BodySizeLimitMiddleware
 from src.api.rate_limit import RateLimitMiddleware
 from src.api.routers import (
     agents,
+    assets,
     benchmarks,
     dashboard,
     exposure,
@@ -78,6 +79,7 @@ app.include_router(reports.router)
 app.include_router(scenarios.router)
 app.include_router(benchmarks.router)
 app.include_router(groups.router)
+app.include_router(assets.router)
 app.include_router(trades.router)
 app.include_router(agents.router)
 app.include_router(summaries.router)
