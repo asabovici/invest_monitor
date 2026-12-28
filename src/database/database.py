@@ -290,9 +290,35 @@ class Database:
 
         side must be 'BUY' or 'SELL'.  Buys use average-cost blending;
         sells reduce quantity (position removed if quantity reaches zero).
+
+        Trades take effect in date order (ties by trade_id), not arrival
+        order. A trade dated before an existing trade in the same ticker
+        is applied by replaying that ticker's ledger; that is refused when
+        the position holds quantity no trade accounts for (an imported
+        opening balance), because a replay would erase it.
+
+        Raises:
+            ValueError: a SELL larger than the quantity held at that point,
+                or a back-dated trade over an opening balance. Nothing is
+                written in either case.
         """
         trades_df = pd.read_parquet(self._trades_path())
         trade_id = int(trades_df["trade_id"].max()) + 1 if not trades_df.empty else 1
+        mine = trades_df[
+            (trades_df["portfolio_name"] == portfolio_name) & (trades_df["ticker"] == ticker)
+        ]
+        new_ts = pd.Timestamp(trade_date)
+        backdated = bool((pd.to_datetime(mine["trade_date"]) > new_ts).any()) if not mine.empty else False
+
+        stored_qty, stored_cost = self._stored_position(portfolio_name, ticker)
+        if not backdated:
+            self._check_sell(ticker, side, quantity, stored_qty)
+            final = self._apply_one(stored_qty, stored_cost, side, quantity, trade_price)
+        else:
+            final = self._replay_with(
+                mine, trade_id, side, quantity, trade_price, trade_date, ticker, stored_qty, stored_cost,
+            )
+
         new_row = pd.DataFrame([{
             "trade_id": trade_id,
             "portfolio_name": portfolio_name,
@@ -303,7 +329,81 @@ class Database:
             "trade_date": trade_date,
         }])
         pd.concat([trades_df, new_row], ignore_index=True).to_parquet(self._trades_path(), index=False)
-        self._apply_trade_to_positions(portfolio_name, ticker, side, quantity, trade_price)
+        self._set_position(portfolio_name, ticker, *final)
+
+    @staticmethod
+    def _apply_one(qty: float, cost: float, side: str, quantity: float, price: float) -> tuple[float, float]:
+        """Position arithmetic for one trade: (new quantity, new cost basis per share)."""
+        if side == "BUY":
+            if qty <= 0:
+                return quantity, price
+            new_qty = qty + quantity
+            return new_qty, round((qty * cost + quantity * price) / new_qty, 6)
+        return qty - quantity, cost  # SELL keeps the average cost
+
+    @staticmethod
+    def _check_sell(ticker: str, side: str, quantity: float, held: float) -> None:
+        if side == "SELL" and quantity > held + 1e-8:
+            raise ValueError(f"cannot sell {quantity:g} {ticker}: only {held:g} held at that point")
+
+    def _stored_position(self, portfolio_name: str, ticker: str) -> tuple[float, float]:
+        positions_df = pd.read_parquet(self._positions_path())
+        row = positions_df[(positions_df["portfolio_name"] == portfolio_name) & (positions_df["ticker"] == ticker)]
+        if row.empty:
+            return 0.0, 0.0
+        return float(row["quantity"].iloc[0]), float(row["cost_basis"].iloc[0])
+
+    def _replay_with(
+        self, existing: pd.DataFrame, trade_id: int, side: str, quantity: float,
+        price: float, trade_date: str, ticker: str, stored_qty: float, stored_cost: float,
+    ) -> tuple[float, float]:
+        """Replay one ticker's ledger plus a back-dated trade, in date order."""
+        def ordered(df: pd.DataFrame) -> pd.DataFrame:
+            return df.assign(_d=pd.to_datetime(df["trade_date"])).sort_values(["_d", "trade_id"])
+
+        def untracked(qty: float, cost: float) -> ValueError:
+            return ValueError(
+                f"cannot back-date a trade in {ticker}: the position holds an opening balance "
+                f"or an edit made outside the ledger that no trade accounts for "
+                f"(stored {stored_qty:g} @ {stored_cost:g}, the trades give {qty:g} @ {cost:g})"
+            )
+
+        qty, cost = 0.0, 0.0
+        for _, r in ordered(existing).iterrows():
+            qty, cost = self._apply_one(qty, cost, str(r["side"]), float(r["quantity"]), float(r["trade_price"]))
+            if qty < -1e-8:
+                # The trades alone sell more than they bought, so something that
+                # is not in the ledger was held. A later BUY would hide that.
+                raise untracked(qty, cost)
+        # A position sold to zero is stored as nothing while its replay still carries
+        # the old average cost, so the cost is only comparable while shares are held.
+        held = stored_qty > 1e-8
+        if abs(qty - stored_qty) > 1e-6 or (held and abs(cost - stored_cost) > 1e-6 * max(1.0, abs(stored_cost))):
+            raise untracked(qty, cost)
+        incoming = pd.DataFrame([{
+            "trade_id": trade_id, "side": side, "quantity": quantity,
+            "trade_price": price, "trade_date": trade_date,
+        }])
+        qty, cost = 0.0, 0.0
+        for _, r in ordered(pd.concat([existing, incoming], ignore_index=True)).iterrows():
+            self._check_sell(ticker, str(r["side"]), float(r["quantity"]), qty)
+            qty, cost = self._apply_one(qty, cost, str(r["side"]), float(r["quantity"]), float(r["trade_price"]))
+        return qty, cost
+
+    def _set_position(self, portfolio_name: str, ticker: str, qty: float, cost: float) -> None:
+        positions_df = pd.read_parquet(self._positions_path())
+        mask = (positions_df["portfolio_name"] == portfolio_name) & (positions_df["ticker"] == ticker)
+        if qty <= 1e-8:
+            positions_df = positions_df[~mask]
+        elif mask.any():
+            positions_df.loc[mask, "quantity"] = qty
+            positions_df.loc[mask, "cost_basis"] = cost
+        else:
+            positions_df = pd.concat([positions_df, pd.DataFrame([{
+                "portfolio_name": portfolio_name, "ticker": ticker,
+                "quantity": qty, "cost_basis": cost,
+            }])], ignore_index=True)
+        positions_df.to_parquet(self._positions_path(), index=False)
 
     def list_trades(self, portfolio_name: Optional[str] = None) -> pd.DataFrame:
         """Return all trades sorted by date descending, optionally filtered by portfolio."""
@@ -320,36 +420,11 @@ class Database:
         quantity: float,
         trade_price: float,
     ) -> None:
-        positions_df = pd.read_parquet(self._positions_path())
-        mask = (positions_df["portfolio_name"] == portfolio_name) & (positions_df["ticker"] == ticker)
-        existing = positions_df[mask]
-
-        if side == "BUY":
-            if existing.empty:
-                new_pos = pd.DataFrame([{
-                    "portfolio_name": portfolio_name,
-                    "ticker": ticker,
-                    "quantity": quantity,
-                    "cost_basis": trade_price,
-                }])
-                positions_df = pd.concat([positions_df, new_pos], ignore_index=True)
-            else:
-                old_qty = float(existing["quantity"].iloc[0])
-                old_cost = float(existing["cost_basis"].iloc[0])
-                new_qty = old_qty + quantity
-                new_cost = (old_qty * old_cost + quantity * trade_price) / new_qty
-                positions_df.loc[mask, "quantity"] = new_qty
-                positions_df.loc[mask, "cost_basis"] = round(new_cost, 6)
-        else:  # SELL
-            if not existing.empty:
-                old_qty = float(existing["quantity"].iloc[0])
-                new_qty = old_qty - quantity
-                if new_qty <= 1e-8:
-                    positions_df = positions_df[~mask]
-                else:
-                    positions_df.loc[mask, "quantity"] = new_qty
-
-        positions_df.to_parquet(self._positions_path(), index=False)
+        """Apply one trade to the stored position (no ledger write, no checks)."""
+        qty, cost = self._stored_position(portfolio_name, ticker)
+        if side == "SELL" and qty <= 0:
+            return
+        self._set_position(portfolio_name, ticker, *self._apply_one(qty, cost, side, quantity, trade_price))
 
     def update_positions_direct(self, portfolio_name: str, rows: list[dict]) -> None:
         """Replace positions for a portfolio with the given rows.

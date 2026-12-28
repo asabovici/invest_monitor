@@ -7,10 +7,11 @@ applying average-cost blending on BUY and FIFO-style reduction on SELL.
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 
 import pandas as pd
 
+from src.models import Asset, AssetType
 from src.services._db import _get_db
 from src.services.schemas.trade import RecordTradeRequest, TradeList, TradeRow
 
@@ -53,20 +54,39 @@ def record_trade(data_dir: str, body: RecordTradeRequest) -> TradeList:
     can refresh their view in a single round-trip.
 
     Raises:
-        ValueError: portfolio not found.
+        ValueError: portfolio not found, a SELL larger than the quantity held,
+            or a back-dated trade over an opening balance (see
+            ``Database.record_trade``).
     """
     db = _get_db(data_dir)
     if body.portfolio_name not in db.list_portfolios():
         raise ValueError(f"Portfolio {body.portfolio_name!r} not found.")
+    # A mistyped far-future date would make every later real trade "back-dated"
+    # and so refused. One day of slack covers a client ahead of the server's date.
+    if body.trade_date > date.today() + timedelta(days=1):
+        raise ValueError(
+            f"trade date {body.trade_date.isoformat()} is in the future; "
+            "enter the date the trade happened"
+        )
+    ticker = body.ticker.upper()  # 'aapl' and 'AAPL' are one security
     db.record_trade(
         portfolio_name=body.portfolio_name,
-        ticker=body.ticker,
+        ticker=ticker,
         side=body.side,
         quantity=float(body.quantity),
         trade_price=float(body.trade_price),
         trade_date=body.trade_date.isoformat(),
     )
+    # Only after the trade was accepted, so a rejected one leaves no stray asset.
+    _ensure_asset(db, ticker)
     return list_trades(data_dir, portfolio_name=body.portfolio_name)
+
+
+def _ensure_asset(db, ticker: str) -> None:
+    """Add an unknown ticker to the security master as a Stock (the default)."""
+    assets = db.get_all_assets()
+    if assets.empty or ticker not in assets["ticker"].values:
+        db.add_asset(Asset(ticker=ticker, name=ticker, asset_type=AssetType.STOCK))
 
 
 __all__ = ["list_trades", "record_trade"]

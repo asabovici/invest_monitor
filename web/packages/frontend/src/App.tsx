@@ -10,14 +10,15 @@ import { Performance } from './views/Performance'
 import { Projection } from './views/Projection'
 import { Risk } from './views/Risk'
 import { Stress } from './views/Stress'
+import { Trades } from './views/Trades'
 
 type View =
   | 'dashboard' | 'holdings' | 'performance' | 'attribution'
-  | 'exposure' | 'risk' | 'correlation' | 'stress' | 'projection' | 'income'
+  | 'exposure' | 'risk' | 'correlation' | 'stress' | 'projection' | 'income' | 'trades'
 
 const VIEWS: View[] = [
   'dashboard', 'holdings', 'performance', 'attribution', 'exposure', 'risk',
-  'correlation', 'stress', 'projection', 'income',
+  'correlation', 'stress', 'projection', 'income', 'trades',
 ]
 
 /** `null` means every portfolio — the default, and what the API serves when
@@ -97,12 +98,17 @@ const NAV: { id: View; label: string; icon: ReactNode }[] = [
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
       <circle cx="12" cy="12" r="9" /><path d="M12 7v10M9.5 9.5h5M9.5 14.5h5" />
     </svg>) },
+  { id: 'trades', label: 'Trades', icon: (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+      <path d="M4 8h13M13 4l4 4-4 4" /><path d="M20 16H7M11 12l-4 4 4 4" />
+    </svg>) },
 ]
 
 const TITLES: Record<View, string> = {
   dashboard: 'Portfolio', holdings: 'Holdings', performance: 'Performance',
   attribution: 'Attribution', exposure: 'Exposure', risk: 'Risk',
   correlation: 'Correlation', stress: 'Stress test', projection: 'Projection', income: 'Income',
+  trades: 'Trades',
 }
 
 const AllIcon = (
@@ -214,6 +220,8 @@ export default function App() {
           <Stress {...props} />
         ) : route.view === 'projection' ? (
           <Projection {...props} />
+        ) : route.view === 'trades' ? (
+          <Trades key={`${dataDir}|${route.portfolio ?? ''}`} {...props} />
         ) : (
           <Income {...props} />
         )}

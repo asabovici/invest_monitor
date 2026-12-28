@@ -60,17 +60,32 @@ async function get<T>(path: string, dataDir?: string): Promise<T> {
     // fetch only rejects on a transport failure — almost always "API isn't running".
     throw new ApiError(0, 'Could not reach the API.')
   }
-  if (!res.ok) {
-    let detail = `${res.status} ${res.statusText}`
-    try {
-      const body = await res.json()
-      if (body?.detail) detail = String(body.detail)
-    } catch {
-      /* non-JSON error body — keep the status line */
-    }
-    throw new ApiError(res.status, detail)
-  }
+  if (!res.ok) throw new ApiError(res.status, await errorDetail(res))
   return (await res.json()) as T
+}
+
+/** The message to show for a failed response. FastAPI sends `detail` as a
+ *  string for errors the services raise, but as a list of
+ *  `{loc, msg}` objects for request-validation failures (422); stringifying
+ *  that list gives "[object Object]", so it is flattened to `field: message`. */
+async function errorDetail(res: Response): Promise<string> {
+  const fallback = `${res.status} ${res.statusText}`
+  try {
+    const body = await res.json()
+    const d = body?.detail
+    if (typeof d === 'string') return d
+    if (Array.isArray(d)) {
+      const parts = d.map((e) => {
+        const field = Array.isArray(e?.loc) ? e.loc.filter((x: unknown) => x !== 'body').join('.') : ''
+        const msg = typeof e?.msg === 'string' ? e.msg : ''
+        return field && msg ? `${field}: ${msg}` : msg || field
+      }).filter(Boolean)
+      if (parts.length) return parts.join('; ')
+    }
+  } catch {
+    /* non-JSON error body — keep the status line */
+  }
+  return fallback
 }
 
 /** Builds a query string, omitting empty values so an unscoped request
@@ -265,16 +280,7 @@ async function post<T>(path: string, body: unknown, dataDir?: string): Promise<T
   } catch {
     throw new ApiError(0, 'Could not reach the API.')
   }
-  if (!res.ok) {
-    let detail = `${res.status} ${res.statusText}`
-    try {
-      const b = await res.json()
-      if (b?.detail) detail = String(b.detail)
-    } catch {
-      /* non-JSON error body — keep the status line */
-    }
-    throw new ApiError(res.status, detail)
-  }
+  if (!res.ok) throw new ApiError(res.status, await errorDetail(res))
   return (await res.json()) as T
 }
 
@@ -325,3 +331,29 @@ export interface CorrelationReport {
 
 export const fetchCorrelation = (portfolio: string, dataDir?: string) =>
   get<CorrelationReport>(`/reports/correlation/${encodeURIComponent(portfolio)}`, dataDir)
+
+export interface TradeRow {
+  trade_id: number
+  portfolio_name: string
+  ticker: string
+  side: 'BUY' | 'SELL'
+  quantity: number
+  trade_price: number
+  /** ISO date, YYYY-MM-DD. */
+  trade_date: string
+}
+export interface TradeList { trades: TradeRow[] }
+export interface RecordTradeBody {
+  portfolio_name: string
+  ticker: string
+  side: 'BUY' | 'SELL'
+  quantity: number
+  trade_price: number
+  trade_date: string
+}
+
+export const fetchTrades = (portfolio: string, dataDir?: string) =>
+  get<TradeList>(`/trades${qs({ portfolio_name: portfolio })}`, dataDir)
+
+export const recordTrade = (body: RecordTradeBody, dataDir?: string) =>
+  post<TradeList>('/trades', body, dataDir)
