@@ -586,3 +586,52 @@ def test_csv_import_of_a_new_ticker_gets_the_defaults(tmp_path) -> None:
     load_portfolio_from_csv(d, "P", _FUND_CSV_HEAD + "\nNEWCO,New Co,Stock,1,10,USD,Tech\n")
     new = _get_db(d).get_asset("NEWCO")
     assert (new.income_rate, new.payment_frequency, new.constituents) == (0.0, 1, [])
+
+
+# ── deferred minors: non-finite and vanishing numbers, look-alike names ──────
+
+from pydantic import ValidationError as _VE
+
+
+@pytest.mark.parametrize("bad", [float("inf"), float("-inf"), float("nan"), 1e999])
+def test_put_position_input_refuses_non_finite_numbers(bad) -> None:
+    with pytest.raises(_VE):
+        PositionInput(ticker="VTI", quantity=bad, cost_basis_per_share=1.0)
+    with pytest.raises(_VE):
+        PositionInput(ticker="VTI", quantity=1.0, cost_basis_per_share=bad)
+
+
+@pytest.mark.parametrize("tiny", [1e-8, 1e-9, 1e-12])
+def test_quantities_at_or_below_the_storage_floor_are_refused(tiny) -> None:
+    """set_position drops a row at 1e-8 or less, so accepting one would answer 200/201
+    and keep nothing (or delete the position on an edit)."""
+    with pytest.raises(_VE):
+        AddPositionRequest(ticker="VTI", quantity=tiny, cost_basis_per_share=1.0)
+    with pytest.raises(_VE):
+        UpdatePositionRequest(quantity=tiny)
+    with pytest.raises(_VE):
+        PositionInput(ticker="VTI", quantity=tiny, cost_basis_per_share=1.0)
+
+
+def test_a_small_but_storable_quantity_is_accepted() -> None:
+    assert AddPositionRequest(ticker="VTI", quantity=1e-6, cost_basis_per_share=1.0).quantity == 1e-6
+
+
+@pytest.mark.parametrize("name", ["Tech\u200b", "a\u202eb", "a\u200fb", "a\u2028b", "\ufeffx", "x\u2060y", "a\u2066b"])
+def test_invisible_and_direction_override_characters_in_names_are_refused(tmp_path, name) -> None:
+    with pytest.raises(ValueError, match="invisible"):
+        create_portfolio(str(tmp_path), name)
+
+
+def test_composed_and_decomposed_accents_are_one_name(tmp_path) -> None:
+    d = str(tmp_path)
+    created = create_portfolio(d, "Caf\u00e9")                      # precomposed é
+    assert created.name == "Caf\u00e9"
+    with pytest.raises(ValueError, match="already exists"):
+        create_portfolio(d, "Cafe\u0301")                             # e + combining acute
+    assert create_portfolio(d, "Cafe\u0301 2").name == "Caf\u00e9 2"   # stored composed
+
+
+def test_legitimate_joiners_and_emoji_in_names_still_work(tmp_path) -> None:
+    # ZWJ joins emoji sequences; it is not the invisible-text trick the rule targets.
+    assert create_portfolio(str(tmp_path), "Team \U0001F469\u200d\U0001F4BB").name.startswith("Team")

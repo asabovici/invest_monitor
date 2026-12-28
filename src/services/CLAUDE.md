@@ -17,6 +17,7 @@ src/services/
 ├── _db.py             # @lru_cache-backed _get_db(data_dir)
 ├── schemas/           # Canonical pydantic models (re-exported by src/api/schemas)
 │   ├── agent.py
+│   ├── asset.py
 │   ├── benchmark.py
 │   ├── group.py
 │   ├── portfolio.py
@@ -27,7 +28,10 @@ src/services/
 │   ├── summary.py
 │   ├── trade.py
 │   └── trading_graph.py
-├── portfolios.py      # list / get / create / delete / load-csv / update-positions
+├── portfolios.py      # list / get / create / delete (removes everything for the name) / load-csv /
+│                      # update-positions (PUT: positions only) / add / update / delete one position
+├── assets.py          # security master: list / create / update one asset (no delete)
+├── tickers.py         # Ticker type, is_valid_ticker, stored_ticker (case-folded lookup), price_path
 ├── prices.py          # latest / history / collect (tickers list | portfolio | all)
 ├── reports.py         # risk / exposure / income / correlation / attribution + df helpers
 ├── scenarios.py       # catalogues + sector stress (+ df helper)

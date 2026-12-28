@@ -13,6 +13,10 @@ from pydantic import BaseModel, Field, model_validator
 
 from src.services.tickers import Ticker
 
+# Database.set_position drops a row at or below this quantity, so a request for
+# less would answer success and keep nothing (or delete the position on an edit).
+MIN_QUANTITY = 1e-8
+
 
 class PositionView(BaseModel):
     """One row of a portfolio's position table, as exposed to clients."""
@@ -62,8 +66,8 @@ class PositionInput(BaseModel):
     """
 
     ticker: Ticker
-    quantity: float = Field(..., gt=0)
-    cost_basis_per_share: float = Field(..., ge=0)
+    quantity: float = Field(..., gt=MIN_QUANTITY, allow_inf_nan=False)
+    cost_basis_per_share: float = Field(..., ge=0, allow_inf_nan=False)
     asset_type: str = "Stock"
     name: str | None = None
     sector: str | None = None
@@ -80,7 +84,7 @@ class AddPositionRequest(BaseModel):
     """
 
     ticker: Ticker
-    quantity: float = Field(..., gt=0, allow_inf_nan=False)
+    quantity: float = Field(..., gt=MIN_QUANTITY, allow_inf_nan=False)
     cost_basis_per_share: float = Field(..., ge=0, allow_inf_nan=False)
     name: str | None = None
     asset_type: str | None = None
@@ -95,7 +99,7 @@ class UpdatePositionRequest(BaseModel):
     position instead.
     """
 
-    quantity: float | None = Field(None, gt=0, allow_inf_nan=False)
+    quantity: float | None = Field(None, gt=MIN_QUANTITY, allow_inf_nan=False)
     cost_basis_per_share: float | None = Field(None, ge=0, allow_inf_nan=False)
 
     @model_validator(mode="after")

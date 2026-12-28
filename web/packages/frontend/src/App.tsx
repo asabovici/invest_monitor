@@ -173,7 +173,11 @@ export default function App() {
   // name would be a 404 on every scoped screen).
   const portfoliosChanged = (deleted?: string) => {
     setRailTick((t) => t + 1)
-    if (deleted && deleted === route.portfolio) go({ view: route.view, portfolio: null })
+    // Read the route as it is now, not as it was when the request started: if
+    // you moved to another screen during the delete, reset only the scope and
+    // stay where you are.
+    const now = routeFromHash()
+    if (deleted && deleted === now.portfolio) go({ view: now.view, portfolio: null })
   }
 
   const scope = route.portfolio
