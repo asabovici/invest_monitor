@@ -260,6 +260,18 @@ tbody tr:hover { background: var(--bg); }
   border: 1px solid var(--border); border-radius: 8px;
   padding: 6px 10px; font: inherit; font-size: 13px;
 }
+/* Selects in a form, and the inputs and selects edited in place in a table row
+   (Positions, Security master), match the text inputs above. */
+.field select,
+.tablescroll td input,
+.tablescroll td select {
+  background: var(--bg); color: var(--ink);
+  border: 1px solid var(--border); border-radius: 8px;
+  padding: 6px 10px; font: inherit; font-size: 13px;
+}
+.field select:disabled,
+.tablescroll td input:disabled,
+.tablescroll td select:disabled { opacity: .55; }
 .metricgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 18px; }
 .metric .k { font-size: 10.5px; letter-spacing: .08em; text-transform: uppercase; color: var(--ink-3); }
 .metric .v { font-size: 22px; font-weight: 700; letter-spacing: -0.4px; margin-top: 2px; }
