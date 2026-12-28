@@ -67,7 +67,10 @@ The full schema lives at `/openapi.json`. High-level groupings:
 - Portfolio names and tickers appear in URL paths and are validated where they
   enter: a ticker is `[A-Za-z0-9^=._-]{1,32}` and not only dots; a name is at most
   64 characters, NFC-normalised, and has no `/`, `\`, control, invisible or
-  text-direction characters, and is not `.` or `..`.
+  text-direction characters, and is not `.` or `..`. Names are unique ignoring
+  case and accent form: creating or CSV-importing `tech` while `Tech` exists is a
+  409 that names the stored spelling. Re-importing the exact stored name still
+  replaces it.
 
 ### `X-Data-Dir` header
 

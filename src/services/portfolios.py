@@ -122,17 +122,40 @@ def _clean_name(name: str | None) -> str:
     return name
 
 
+def _fold(name: str) -> str:
+    """The key two names must not share: normalised, then case-folded (so ``ß`` == ``ss``)."""
+    return unicodedata.normalize("NFC", name).casefold()
+
+
+def _refuse_lookalike(db, name: str) -> None:
+    """Refuse ``name`` if it differs from a stored portfolio only by case.
+
+    ``Tech`` and ``tech`` would otherwise be two portfolios that read as one, and
+    a CSV import into the wrong spelling would silently start a second account
+    instead of replacing the first. An exact match is not a look-alike: reloading
+    the same name replaces it, as before.
+    """
+    for existing in db.list_portfolios():
+        if existing != name and _fold(existing) == _fold(name):
+            raise ValueError(
+                f"Portfolio '{existing}' already exists (names are not case-sensitive). "
+                f"Use '{existing}', or pick a different name."
+            )
+
+
 def create_portfolio(data_dir: str, name: str) -> PortfolioDetail:
     """Create an empty portfolio.
 
     Raises:
         ValueError: ``name`` is empty, contains ``/``, ``\\`` or a control character,
-            is over 64 characters, or a portfolio with that name already exists.
+            is over 64 characters, or a portfolio with that name already exists
+            (ignoring case: ``tech`` clashes with ``Tech``).
     """
     name = _clean_name(name)
     db = _get_db(data_dir)
     if name in db.list_portfolios():
         raise ValueError(f"Portfolio '{name}' already exists.")
+    _refuse_lookalike(db, name)
     db.save_portfolio(Portfolio(name=name, positions=[]))
     return _detail_from_portfolio(db.get_portfolio(name))
 
@@ -186,7 +209,8 @@ def load_portfolio_from_csv(
     ``Ingester`` behaviour).
 
     Raises:
-        ValueError: ``name`` or ``csv_text`` is empty, or a ticker is invalid.
+        ValueError: ``name`` or ``csv_text`` is empty, a ticker is invalid, or ``name``
+            differs only by case from an existing portfolio.
     """
     name = _clean_name(name)
     if not (csv_text or "").strip():
@@ -194,6 +218,7 @@ def load_portfolio_from_csv(
     _check_csv_tickers(csv_text)
 
     db = _get_db(data_dir)
+    _refuse_lookalike(db, name)
     with tempfile.NamedTemporaryFile(
         mode="w", suffix=".csv", delete=False, encoding="utf-8"
     ) as tmp:

@@ -635,3 +635,54 @@ def test_composed_and_decomposed_accents_are_one_name(tmp_path) -> None:
 def test_legitimate_joiners_and_emoji_in_names_still_work(tmp_path) -> None:
     # ZWJ joins emoji sequences; it is not the invisible-text trick the rule targets.
     assert create_portfolio(str(tmp_path), "Team \U0001F469\u200d\U0001F4BB").name.startswith("Team")
+
+
+# ── look-alike names: one name per case-folded, normalised spelling ───────────
+
+@pytest.mark.parametrize("first,second", [
+    ("Tech", "tech"), ("Tech", "TECH"), ("tech", "Tech"),
+    ("Caf\u00e9", "CAF\u00c9"),            # accent plus case
+    ("Stra\u00dfe", "STRASSE"),            # casefold, not lower: ß == ss
+])
+def test_create_refuses_a_name_that_differs_only_by_case(tmp_path, first, second) -> None:
+    d = str(tmp_path)
+    create_portfolio(d, first)
+    with pytest.raises(ValueError, match="already exists") as exc:
+        create_portfolio(d, second)
+    assert first in str(exc.value)          # names the spelling that is stored, so the user can use it
+    assert list_portfolio_names(d) == [first]
+
+
+def test_the_exact_same_name_is_still_a_plain_duplicate(tmp_path) -> None:
+    d = str(tmp_path); create_portfolio(d, "Tech")
+    with pytest.raises(ValueError, match="already exists"):
+        create_portfolio(d, "Tech")
+
+
+def test_different_names_that_merely_resemble_each_other_are_allowed(tmp_path) -> None:
+    d = str(tmp_path)
+    for n in ("Tech", "Tech 2", "Techs", "Tech-Growth"):
+        create_portfolio(d, n)
+    assert len(list_portfolio_names(d)) == 4
+
+
+_ONE_ROW = "Ticker,Name,Type,Quantity,CostBasis,Currency,Sector\nVTI,Vanguard,ETF,1,10,USD,Blend\n"
+
+
+def test_csv_import_refuses_a_look_alike_of_an_existing_portfolio(tmp_path) -> None:
+    d = str(tmp_path); create_portfolio(d, "Tech")
+    with pytest.raises(ValueError, match="already exists") as exc:
+        load_portfolio_from_csv(d, "tech", _ONE_ROW)
+    assert "Tech" in str(exc.value)
+    assert list_portfolio_names(d) == ["Tech"]          # no second portfolio
+    assert get_portfolio(d, "Tech").positions == []                   # and nothing replaced
+
+
+def test_csv_import_into_the_exact_stored_name_still_replaces(tmp_path) -> None:
+    d = str(tmp_path); create_portfolio(d, "Tech")
+    assert len(load_portfolio_from_csv(d, "Tech", _ONE_ROW).positions) == 1
+    assert len(load_portfolio_from_csv(d, "Tech", _ONE_ROW).positions) == 1   # re-import is fine
+
+
+def test_csv_import_of_a_new_name_still_creates(tmp_path) -> None:
+    assert load_portfolio_from_csv(str(tmp_path), "Fresh", _ONE_ROW).name == "Fresh"

@@ -192,3 +192,14 @@ def test_position_routes_are_404_for_unheld_ticker_and_unknown_portfolio(client:
     r = client.post("/portfolios/zzz/positions",
                     json={"ticker": "VTI", "quantity": 1, "cost_basis_per_share": 1}, headers=headers)
     assert r.status_code == 404
+
+
+def test_a_name_differing_only_by_case_is_a_409_naming_the_stored_spelling(client, headers) -> None:
+    assert client.post("/portfolios", json={"name": "Tech"}, headers=headers).status_code == 201
+    r = client.post("/portfolios", json={"name": "tech"}, headers=headers)
+    assert r.status_code == 409
+    assert "'Tech'" in r.json()["detail"]
+    csv = "Ticker,Name,Type,Quantity,CostBasis,Currency,Sector\nVTI,Vanguard,ETF,1,10,USD,Blend\n"
+    r = client.post("/portfolios/load-csv", json={"name": "TECH", "csv_text": csv}, headers=headers)
+    assert r.status_code == 409, r.text
+    assert [p["name"] for p in client.get("/portfolios", headers=headers).json()] == ["Tech"]
