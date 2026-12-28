@@ -43,7 +43,7 @@ the authoritative list. High-level groupings:
 
 | Prefix | What it covers |
 |---|---|
-| `/portfolios` | List / detail, create / delete / load-csv / update-positions, per-position `POST {name}/positions` (add, blends cost), `PATCH` and `DELETE {name}/positions/{ticker}`, plus convenience `{name}/groups` and `{name}/trades` reads |
+| `/portfolios` | List / detail, create / delete (delete also removes the portfolio's trades, group memberships and daily metrics; irreversible) / load-csv / update-positions, per-position `POST {name}/positions` (add, blends cost), `PATCH` and `DELETE {name}/positions/{ticker}`, plus convenience `{name}/groups` and `{name}/trades` reads |
 | `/assets` | Security master: list, add (`POST`), edit one asset (`PATCH {ticker}`); no delete |
 | `/prices` | `/latest`, `/history`, `/collect` (long-running) |
 | `/reports/{kind}/{portfolio}` | `risk`, `exposure`, `income`, `correlation`, `attribution` |
@@ -177,6 +177,25 @@ That means a position edited here has no ledger behind it, so a later
 back-dated trade in that ticker is refused ("outside the ledger"). `PATCH`
 takes only the fields that change and refuses a quantity of zero (delete the
 position instead). They return the updated `PortfolioDetail`.
+
+### Names and tickers are path segments
+
+A portfolio name and a ticker both appear in URL paths (`/portfolios/{name}`,
+`/portfolios/{name}/positions/{ticker}`, `/assets/{ticker}`) and a ticker is
+also a file name under `prices/`. So both are validated where they enter:
+
+- A ticker matches `[A-Za-z0-9^=._-]{1,32}` and is not made only of dots
+  (`src/services/tickers.py`, the `Ticker` type and `is_valid_ticker`). This
+  covers trades, add-position, assets and CSV import (checked before anything
+  is written).
+- A portfolio name is stripped, non-empty, at most 64 characters, without `/`,
+  `\` or control characters, and not `.` or `..` (`_clean_name` in
+  `src/services/portfolios.py`).
+
+The dots rule matters because a browser resolves `.` and `..` in a URL before
+sending it: `DELETE /portfolios/P/positions/..` reaches the server as
+`DELETE /portfolios/P`, which deletes the whole portfolio. The front end also
+refuses them (`seg()` in `api.ts`).
 
 ### Schemas
 
