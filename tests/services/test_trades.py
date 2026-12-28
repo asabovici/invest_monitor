@@ -60,3 +60,90 @@ def test_record_trade_negative_quantity_caught_by_schema() -> None:
             portfolio_name="P1", ticker="AAPL", side="BUY",
             quantity=-1, trade_price=1, trade_date=date(2026, 5, 1),
         )
+
+
+# ── Ordering and guards (plan 2, task 1) ─────────────────────────────────────
+
+import pandas as pd
+
+from src.services._db import _get_db
+
+
+def _buy(d, ticker, qty, price, on, side="BUY", portfolio="P1"):
+    return record_trade(d, RecordTradeRequest(
+        portfolio_name=portfolio, ticker=ticker, side=side,
+        quantity=qty, trade_price=price, trade_date=on,
+    ))
+
+
+def _positions(d) -> pd.DataFrame:
+    db = _get_db(d)
+    return pd.read_parquet(db._positions_path())
+
+
+def _position(d, ticker):
+    df = _positions(d)
+    row = df[(df["portfolio_name"] == "P1") & (df["ticker"] == ticker)]
+    return None if row.empty else (float(row["quantity"].iloc[0]), float(row["cost_basis"].iloc[0]))
+
+
+def _ledger_len(d) -> int:
+    return len(list_trades(d, portfolio_name="P1").trades)
+
+
+def test_backdated_buy_is_applied_in_date_order(data_dir: str) -> None:
+    """A sell sits between two buys, so arrival order and date order disagree."""
+    _buy(data_dir, "AAPL", 10, 100, date(2024, 1, 1))
+    _buy(data_dir, "AAPL", 5, 100, date(2024, 2, 1), side="SELL")
+    _buy(data_dir, "AAPL", 10, 50, date(2024, 1, 15))  # arrives last, dated before the sell
+    # Date order: 10@100 -> +10@50 = 20@75 -> sell 5 = 15@75.
+    # Arrival order would give 15@66.67.
+    assert _position(data_dir, "AAPL") == (15.0, 75.0)
+
+
+def test_backdated_sell_before_the_buy_is_rejected(data_dir: str) -> None:
+    _buy(data_dir, "AAPL", 10, 100, date(2024, 3, 1))
+    with pytest.raises(ValueError, match="cannot sell"):
+        _buy(data_dir, "AAPL", 5, 100, date(2024, 1, 1), side="SELL")
+    assert _ledger_len(data_dir) == 1
+    assert _position(data_dir, "AAPL") == (10.0, 100.0)
+
+
+def test_same_day_trades_follow_trade_id(data_dir: str) -> None:
+    day = date(2024, 2, 1)
+    _buy(data_dir, "AAPL", 10, 100, day)
+    _buy(data_dir, "AAPL", 10, 100, day, side="SELL")
+    assert _position(data_dir, "AAPL") is None
+    with pytest.raises(ValueError, match="cannot sell"):
+        _buy(data_dir, "MSFT", 10, 100, day, side="SELL")  # SELL first on the day
+
+
+def test_oversell_is_rejected_and_nothing_is_written(data_dir: str) -> None:
+    _buy(data_dir, "AAPL", 5, 100, date(2024, 2, 1))
+    with pytest.raises(ValueError, match="cannot sell"):
+        _buy(data_dir, "AAPL", 6, 100, date(2024, 2, 2), side="SELL")
+    assert _ledger_len(data_dir) == 1
+    assert _position(data_dir, "AAPL") == (5.0, 100.0)
+
+
+def test_sell_of_an_unheld_ticker_is_rejected(data_dir: str) -> None:
+    with pytest.raises(ValueError, match="cannot sell"):
+        _buy(data_dir, "AAPL", 1, 100, date(2024, 2, 1), side="SELL")
+    assert _ledger_len(data_dir) == 0
+
+
+def test_backdating_over_an_opening_balance_is_rejected(data_dir: str) -> None:
+    _get_db(data_dir).update_positions_direct(
+        "P1", [{"ticker": "AAPL", "quantity": 10, "cost_basis": 100}])
+    _buy(data_dir, "AAPL", 10, 200, date(2024, 3, 1))   # in order: blends
+    with pytest.raises(ValueError, match="opening balance"):
+        _buy(data_dir, "AAPL", 5, 90, date(2024, 1, 1))  # back-dated
+    assert _ledger_len(data_dir) == 1
+    assert _position(data_dir, "AAPL") == (20.0, 150.0)
+
+
+def test_in_order_trade_on_an_opening_balance_still_blends(data_dir: str) -> None:
+    _get_db(data_dir).update_positions_direct(
+        "P1", [{"ticker": "AAPL", "quantity": 10, "cost_basis": 100}])
+    _buy(data_dir, "AAPL", 10, 200, date(2024, 3, 1))
+    assert _position(data_dir, "AAPL") == (20.0, 150.0)
