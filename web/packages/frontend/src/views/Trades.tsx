@@ -52,8 +52,9 @@ export function Trades(
   const [submitting, setSubmitting] = useState(false)
   const [formError, setFormError] = useState<string | null>(null)
 
+  // The parent mounts this per dataset and portfolio (`key` in App.tsx), so a
+  // scope change starts from empty state; nothing needs resetting here.
   useEffect(() => {
-    setTrades(null); setLoadError(null); setFormError(null)
     if (!portfolio) return
     let live = true
     fetchTrades(portfolio, dataDir)
@@ -138,10 +139,11 @@ export function Trades(
             </div>
             <div className="field">
               <label htmlFor="t-date">Date</label>
-              <input id="t-date" type="date" value={date}
+              <input id="t-date" type="date" value={date} max={today()}
                      onChange={(e) => setDate(e.target.value)} />
             </div>
-            <button type="submit" className="seg" aria-pressed="true" disabled={submitting}
+            <button type="submit" className="seg" aria-pressed="true"
+                    disabled={submitting || trades === null}
                     style={{ alignSelf: 'flex-end' }}>
               {submitting ? 'Recording…' : 'Record trade'}
             </button>

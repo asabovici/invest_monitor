@@ -221,7 +221,7 @@ export default function App() {
         ) : route.view === 'projection' ? (
           <Projection {...props} />
         ) : route.view === 'trades' ? (
-          <Trades {...props} />
+          <Trades key={`${dataDir}|${route.portfolio ?? ''}`} {...props} />
         ) : (
           <Income {...props} />
         )}
