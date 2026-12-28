@@ -25,8 +25,14 @@ Expected columns:
 | `ConstituentTickers` | optional | Comma-separated for composite (lookthrough) assets |
 | `ConstituentWeights` | optional | Comma-separated weights aligned with above |
 
-Each row triggers `db.add_asset(...)` (idempotent upsert into
-`assets.parquet`) followed by appending a `Position` to the in-memory
+Each row triggers `db.add_asset(...)` (an upsert into `assets.parquet`).
+`add_asset` rewrites the whole row, so for a ticker the security master
+already knows the ingester first reads it (`db.get_asset`) and carries over
+the `income_rate`, `payment_frequency` and, when the row gives none, the
+constituents: a CSV cannot express them, and a re-import used to reset them.
+Name, type, currency and sector still follow the CSV. A new ticker gets the
+defaults (income rate 0, annual, no constituents). Tickers are stripped and
+upper-cased. Then a `Position` is appended to the in-memory
 `Portfolio`. The final `db.save_portfolio(portfolio)` replaces the
 positions for that name atomically.
 

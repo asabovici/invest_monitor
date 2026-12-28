@@ -527,3 +527,62 @@ def test_put_positions_refuses_the_same_ticker_twice(tmp_path) -> None:
     with pytest.raises(ValueError, match="more than once"):
         update_positions(d, "P", [PositionInput(ticker="VTI", quantity=1, cost_basis_per_share=1.0),
                                   PositionInput(ticker="vti", quantity=2, cost_basis_per_share=1.0)])
+
+
+# ── CSV re-import must not wipe what a CSV cannot express ────────────────────
+# The CSV has no income columns, so a re-import used to reset income_rate and
+# payment_frequency to defaults and drop a fund's constituents.
+
+_FUND_CSV_HEAD = "Ticker,Name,Type,Quantity,CostBasis,Currency,Sector"
+
+
+def _seed_curated(d: str) -> None:
+    db = _get_db(d)
+    db.add_asset(Asset(ticker="VTI", name="Vanguard Total", asset_type=AssetType.ETF, sector="Blend",
+                       income_rate=0.975, payment_frequency=4))
+    db.add_asset(Asset(ticker="MIX", name="Mix Fund", asset_type=AssetType.FUND, sector="Blend",
+                       constituents=[Constituent(ticker="VTI", weight=0.6), Constituent(ticker="BND", weight=0.4)]))
+
+
+def test_get_asset_returns_the_stored_asset_with_constituents(tmp_path) -> None:
+    d = str(tmp_path); _seed_curated(d)
+    db = _get_db(d)
+    vti = db.get_asset("VTI")
+    assert (vti.name, vti.income_rate, vti.payment_frequency, vti.constituents) == ("Vanguard Total", 0.975, 4, [])
+    mix = db.get_asset("MIX")
+    assert [(c.ticker, c.weight) for c in mix.constituents] == [("VTI", 0.6), ("BND", 0.4)]
+    assert db.get_asset("NOPE") is None
+
+
+def test_csv_reimport_keeps_income_rate_frequency_and_constituents(tmp_path) -> None:
+    d = str(tmp_path); _seed_curated(d)
+    csv = _FUND_CSV_HEAD + "\nVTI,Vanguard Total,ETF,10,1000,USD,Blend\nMIX,Mix Fund,Fund,5,500,USD,Blend\n"
+    load_portfolio_from_csv(d, "P", csv)
+    db = _get_db(d)
+    vti = db.get_asset("VTI")
+    assert (vti.income_rate, vti.payment_frequency) == (0.975, 4)
+    assert [(c.ticker, c.weight) for c in db.get_asset("MIX").constituents] == [("VTI", 0.6), ("BND", 0.4)]
+
+
+def test_csv_reimport_still_updates_the_columns_the_csv_carries(tmp_path) -> None:
+    d = str(tmp_path); _seed_curated(d)
+    csv = _FUND_CSV_HEAD + "\nVTI,Vanguard Total Market,ETF,10,1000,EUR,Equity\n"
+    load_portfolio_from_csv(d, "P", csv)
+    vti = _get_db(d).get_asset("VTI")
+    assert (vti.name, vti.currency, vti.sector) == ("Vanguard Total Market", "EUR", "Equity")
+    assert (vti.income_rate, vti.payment_frequency) == (0.975, 4)
+
+
+def test_csv_that_supplies_constituents_replaces_them(tmp_path) -> None:
+    d = str(tmp_path); _seed_curated(d)
+    csv = ("Ticker,Name,Type,Quantity,CostBasis,Currency,Sector,ConstituentTickers,ConstituentWeights\n"
+           'MIX,Mix Fund,Fund,5,500,USD,Blend,"AAA,BBB","0.5,0.5"\n')
+    load_portfolio_from_csv(d, "P", csv)
+    assert [(c.ticker, c.weight) for c in _get_db(d).get_asset("MIX").constituents] == [("AAA", 0.5), ("BBB", 0.5)]
+
+
+def test_csv_import_of_a_new_ticker_gets_the_defaults(tmp_path) -> None:
+    d = str(tmp_path)
+    load_portfolio_from_csv(d, "P", _FUND_CSV_HEAD + "\nNEWCO,New Co,Stock,1,10,USD,Tech\n")
+    new = _get_db(d).get_asset("NEWCO")
+    assert (new.income_rate, new.payment_frequency, new.constituents) == (0.0, 1, [])
