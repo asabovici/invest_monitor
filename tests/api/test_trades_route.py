@@ -61,3 +61,9 @@ def test_unknown_portfolio_returns_404(client: TestClient, headers) -> None:
 def test_bad_ticker_returns_422(client: TestClient, headers) -> None:
     r = client.post("/trades", json=_trade(ticker="bad ticker!"), headers=headers)
     assert r.status_code == 422
+
+
+def test_future_dated_trade_returns_400(client: TestClient, headers) -> None:
+    r = client.post("/trades", json=_trade(day="2099-01-01"), headers=headers)
+    assert r.status_code == 400
+    assert "in the future" in r.json()["detail"]

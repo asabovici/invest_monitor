@@ -7,7 +7,7 @@ applying average-cost blending on BUY and FIFO-style reduction on SELL.
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 
 import pandas as pd
 
@@ -61,6 +61,13 @@ def record_trade(data_dir: str, body: RecordTradeRequest) -> TradeList:
     db = _get_db(data_dir)
     if body.portfolio_name not in db.list_portfolios():
         raise ValueError(f"Portfolio {body.portfolio_name!r} not found.")
+    # A mistyped far-future date would make every later real trade "back-dated"
+    # and so refused. One day of slack covers a client ahead of the server's date.
+    if body.trade_date > date.today() + timedelta(days=1):
+        raise ValueError(
+            f"trade date {body.trade_date.isoformat()} is in the future; "
+            "enter the date the trade happened"
+        )
     ticker = body.ticker.upper()  # 'aapl' and 'AAPL' are one security
     db.record_trade(
         portfolio_name=body.portfolio_name,

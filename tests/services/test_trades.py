@@ -183,3 +183,58 @@ def test_rejected_trade_does_not_add_the_asset(data_dir: str) -> None:
     with pytest.raises(ValueError, match="cannot sell"):
         _buy(data_dir, "ZZZZ", 1, 10, date(2024, 1, 2), side="SELL")
     assert _asset_type(data_dir, "ZZZZ") is None
+
+
+# ── Final-review fixes ───────────────────────────────────────────────────────
+
+from datetime import timedelta
+
+
+def test_backdating_after_an_opening_balance_was_sold_through_is_rejected(data_dir: str) -> None:
+    """Opening 10, SELL 10, BUY 3: replaying the ledger alone goes negative, which
+    is proof an opening balance existed. A back-dated BUY must not be accepted
+    and erase it (it used to give 13 instead of 23)."""
+    _get_db(data_dir).update_positions_direct(
+        "P1", [{"ticker": "AAPL", "quantity": 10, "cost_basis": 100}])
+    _buy(data_dir, "AAPL", 10, 100, date(2024, 3, 1), side="SELL")
+    _buy(data_dir, "AAPL", 3, 100, date(2024, 4, 1))
+    assert _position(data_dir, "AAPL") == (3.0, 100.0)
+    with pytest.raises(ValueError, match="opening balance"):
+        _buy(data_dir, "AAPL", 20, 100, date(2024, 1, 1))
+    assert _ledger_len(data_dir) == 2
+    assert _position(data_dir, "AAPL") == (3.0, 100.0)
+
+
+def test_backdating_over_an_edited_cost_basis_is_rejected(data_dir: str) -> None:
+    """A cost basis edited outside the ledger must not be silently replaced by a replay."""
+    _buy(data_dir, "AAPL", 10, 100, date(2024, 3, 1))
+    _get_db(data_dir).update_positions_direct(
+        "P1", [{"ticker": "AAPL", "quantity": 10, "cost_basis": 42}])
+    with pytest.raises(ValueError, match="outside the ledger"):
+        _buy(data_dir, "AAPL", 1, 100, date(2024, 1, 1))
+    assert _ledger_len(data_dir) == 1
+    assert _position(data_dir, "AAPL") == (10.0, 42.0)
+
+
+def test_future_dated_trade_is_rejected(data_dir: str) -> None:
+    """A mistyped far-future date would make every later real trade 'back-dated'."""
+    with pytest.raises(ValueError, match="in the future"):
+        _buy(data_dir, "AAPL", 1, 100, date.today() + timedelta(days=30))
+    assert _ledger_len(data_dir) == 0
+
+
+def test_tomorrow_is_allowed_for_timezones(data_dir: str) -> None:
+    _buy(data_dir, "AAPL", 1, 100, date.today() + timedelta(days=1))
+    assert _ledger_len(data_dir) == 1
+
+
+def test_backdating_on_a_ticker_sold_flat_is_allowed(data_dir: str) -> None:
+    """A position sold to zero is stored as nothing, but its replay still carries the
+    old average cost; that must not read as an 'edit outside the ledger'."""
+    _buy(data_dir, "AAPL", 10, 100, date(2024, 3, 1))
+    _buy(data_dir, "AAPL", 10, 100, date(2024, 4, 1), side="SELL")
+    assert _position(data_dir, "AAPL") is None
+    _buy(data_dir, "AAPL", 5, 50, date(2024, 1, 1))  # back-dated, before both trades
+    qty, cost = _position(data_dir, "AAPL")
+    assert qty == 5.0
+    assert round(cost, 4) == round((5 * 50 + 10 * 100) / 15, 4)  # 83.3333, sell keeps average

@@ -315,7 +315,9 @@ class Database:
             self._check_sell(ticker, side, quantity, stored_qty)
             final = self._apply_one(stored_qty, stored_cost, side, quantity, trade_price)
         else:
-            final = self._replay_with(mine, trade_id, side, quantity, trade_price, trade_date, ticker, stored_qty)
+            final = self._replay_with(
+                mine, trade_id, side, quantity, trade_price, trade_date, ticker, stored_qty, stored_cost,
+            )
 
         new_row = pd.DataFrame([{
             "trade_id": trade_id,
@@ -353,20 +355,31 @@ class Database:
 
     def _replay_with(
         self, existing: pd.DataFrame, trade_id: int, side: str, quantity: float,
-        price: float, trade_date: str, ticker: str, stored_qty: float,
+        price: float, trade_date: str, ticker: str, stored_qty: float, stored_cost: float,
     ) -> tuple[float, float]:
         """Replay one ticker's ledger plus a back-dated trade, in date order."""
         def ordered(df: pd.DataFrame) -> pd.DataFrame:
             return df.assign(_d=pd.to_datetime(df["trade_date"])).sort_values(["_d", "trade_id"])
 
+        def untracked(qty: float, cost: float) -> ValueError:
+            return ValueError(
+                f"cannot back-date a trade in {ticker}: the position holds an opening balance "
+                f"or an edit made outside the ledger that no trade accounts for "
+                f"(stored {stored_qty:g} @ {stored_cost:g}, the trades give {qty:g} @ {cost:g})"
+            )
+
         qty, cost = 0.0, 0.0
         for _, r in ordered(existing).iterrows():
             qty, cost = self._apply_one(qty, cost, str(r["side"]), float(r["quantity"]), float(r["trade_price"]))
-        if abs(qty - stored_qty) > 1e-6:
-            raise ValueError(
-                f"cannot back-date a trade in {ticker}: the position includes an opening balance "
-                f"that no trade accounts for ({stored_qty:g} held, {qty:g} from trades)"
-            )
+            if qty < -1e-8:
+                # The trades alone sell more than they bought, so something that
+                # is not in the ledger was held. A later BUY would hide that.
+                raise untracked(qty, cost)
+        # A position sold to zero is stored as nothing while its replay still carries
+        # the old average cost, so the cost is only comparable while shares are held.
+        held = stored_qty > 1e-8
+        if abs(qty - stored_qty) > 1e-6 or (held and abs(cost - stored_cost) > 1e-6 * max(1.0, abs(stored_cost))):
+            raise untracked(qty, cost)
         incoming = pd.DataFrame([{
             "trade_id": trade_id, "side": side, "quantity": quantity,
             "trade_price": price, "trade_date": trade_date,
