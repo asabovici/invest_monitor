@@ -147,3 +147,39 @@ def test_in_order_trade_on_an_opening_balance_still_blends(data_dir: str) -> Non
         "P1", [{"ticker": "AAPL", "quantity": 10, "cost_basis": 100}])
     _buy(data_dir, "AAPL", 10, 200, date(2024, 3, 1))
     assert _position(data_dir, "AAPL") == (20.0, 150.0)
+
+
+# ── Tickers and the security master (plan 2, task 2) ─────────────────────────
+
+from src.models import Asset, AssetType
+
+
+def _asset_type(d, ticker):
+    assets = _get_db(d).get_all_assets()
+    row = assets[assets["ticker"] == ticker]
+    return None if row.empty else str(row["asset_type"].iloc[0])
+
+
+def test_unknown_ticker_is_added_to_the_security_master_as_stock(data_dir: str) -> None:
+    _buy(data_dir, "NEWCO", 1, 10, date(2024, 1, 2))
+    assert _asset_type(data_dir, "NEWCO") == "Stock"
+
+
+def test_known_ticker_keeps_its_asset_type(data_dir: str) -> None:
+    _get_db(data_dir).add_asset(Asset(ticker="VTI", name="Vanguard Total", asset_type=AssetType.ETF))
+    _buy(data_dir, "VTI", 1, 10, date(2024, 1, 2))
+    assert _asset_type(data_dir, "VTI") == "ETF"
+
+
+def test_lowercase_ticker_is_the_same_position(data_dir: str) -> None:
+    _buy(data_dir, "AAPL", 10, 100, date(2024, 1, 2))
+    _buy(data_dir, "aapl", 10, 100, date(2024, 1, 3))
+    assert _position(data_dir, "AAPL") == (20.0, 100.0)
+    assert len(_positions(data_dir)) == 1
+    assert {t.ticker for t in list_trades(data_dir).trades} == {"AAPL"}
+
+
+def test_rejected_trade_does_not_add_the_asset(data_dir: str) -> None:
+    with pytest.raises(ValueError, match="cannot sell"):
+        _buy(data_dir, "ZZZZ", 1, 10, date(2024, 1, 2), side="SELL")
+    assert _asset_type(data_dir, "ZZZZ") is None
