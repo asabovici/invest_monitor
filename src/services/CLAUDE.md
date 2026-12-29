@@ -28,8 +28,9 @@ src/services/
 │   ├── summary.py
 │   ├── trade.py
 │   └── trading_graph.py
-├── portfolios.py      # list / get / create / delete (removes everything for the name) / load-csv /
+├── portfolios.py      # list / get / create / delete (removes everything for the name) / load-csv (whole file validated before any write) /
 │                      # update-positions (PUT: positions only) / add / update / delete one position
+├── names.py           # clean_name / fold: the rules for names that become URL segments (portfolios, groups)
 ├── assets.py          # security master: list / create / update one asset (no delete)
 ├── tickers.py         # Ticker type, is_valid_ticker, stored_ticker (case-folded lookup), price_path
 ├── prices.py          # latest / history / collect (tickers list | portfolio | all)
