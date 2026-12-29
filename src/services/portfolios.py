@@ -7,9 +7,7 @@ API_REFACTOR_PLAN.md §5.
 from __future__ import annotations
 
 import io
-import tempfile
 import unicodedata
-from pathlib import Path
 
 import pandas as pd
 
@@ -172,62 +170,128 @@ def delete_portfolio(data_dir: str, name: str) -> None:
     db.delete_portfolio(name)
 
 
-def _check_csv_tickers(csv_text: str) -> None:
-    """Refuse a CSV whose tickers could not be stored safely, before anything is written.
+_CSV_REQUIRED = ["Ticker", "Name", "Type", "Quantity", "CostBasis"]
+_CSV_MAX_PROBLEMS = 5
 
-    The ingester stores ``Ticker`` as given, and a ticker becomes a file name and
-    a URL path segment; one made only of dots would let a browser turn
-    ``DELETE /portfolios/P/positions/..`` into ``DELETE /portfolios/P``. Same
-    rule as every other way a ticker enters (``src.services.tickers``).
+
+def _parse_csv(csv_text: str) -> pd.DataFrame:
+    """Parse and validate CSV text into the frame the ingester saves.
+
+    Everything is checked before anything is written, so a refused file changes
+    nothing. Row numbers are file rows (the header is row 1). The first
+    ``_CSV_MAX_PROBLEMS`` problems are listed. Messages avoid "not found",
+    "does not exist" and "already exists" so the API answers 400.
+
+    The ticker rule is the one every other way a ticker enters follows
+    (``src.services.tickers``): a ticker becomes a file name and a URL path
+    segment, and one made only of dots would let a browser turn
+    ``DELETE /portfolios/P/positions/..`` into ``DELETE /portfolios/P``.
     """
+    text = csv_text.lstrip("\ufeff")
     try:
-        frame = pd.read_csv(io.StringIO(csv_text), dtype=str)
-    except (pd.errors.ParserError, pd.errors.EmptyDataError):
-        return  # not a CSV at all: the ingester reports it
-    values: list[str] = []
-    if "Ticker" in frame.columns:
-        values += frame["Ticker"].dropna().tolist()
-    if "ConstituentTickers" in frame.columns:
-        for cell in frame["ConstituentTickers"].dropna():
-            values += [t.strip() for t in str(cell).split(",") if t.strip()]
-    bad = sorted({v for v in values if not is_valid_ticker(v)})
-    if bad:
-        shown = ", ".join(repr(v) for v in bad[:5])
+        frame = pd.read_csv(io.StringIO(text), dtype=str, keep_default_na=False)
+    except (pd.errors.ParserError, pd.errors.EmptyDataError) as exc:
+        raise ValueError(f"The CSV could not be read: {exc}") from exc
+    frame.columns = [str(c).strip() for c in frame.columns]
+
+    missing = [c for c in _CSV_REQUIRED if c not in frame.columns]
+    if missing:
         raise ValueError(
-            f"Invalid ticker(s) in CSV: {shown}. A ticker may use letters, digits and "
-            "^ = . _ - only (up to 32 characters) and cannot be only dots."
+            f"The CSV is missing column(s): {', '.join(missing)}. "
+            f"It needs {', '.join(_CSV_REQUIRED)}; Currency, Sector, ConstituentTickers "
+            "and ConstituentWeights are optional."
         )
+    frame = frame.apply(lambda col: col.str.strip())
+    frame = frame[~(frame == "").all(axis=1)]  # blank lines
+    if frame.empty:
+        raise ValueError("The CSV has no data rows.")
+
+    problems: list[str] = []
+    valid_types = [t.value for t in AssetType]
+    seen: dict[str, int] = {}
+    has_constituents = "ConstituentTickers" in frame.columns
+
+    def numbers(column: str) -> pd.Series:
+        return pd.to_numeric(frame[column], errors="coerce")
+
+    quantity, cost = numbers("Quantity"), numbers("CostBasis")
+
+    for index, row in frame.iterrows():
+        n = int(index) + 2  # type: ignore[arg-type]
+        ticker = row["Ticker"]
+        if not ticker:
+            problems.append(f"row {n}: Ticker is empty")
+        elif not is_valid_ticker(ticker):
+            problems.append(
+                f"row {n}: Invalid ticker {ticker!r} (letters, digits and ^ = . _ - only, "
+                "up to 32 characters, not only dots)"
+            )
+        else:
+            key = ticker.upper()
+            if key in seen:
+                problems.append(f"row {n}: {key} is listed more than once (also row {seen[key]})")
+            else:
+                seen[key] = n
+        if not row["Name"]:
+            problems.append(f"row {n}: Name is empty")
+        if row["Type"] not in valid_types:
+            problems.append(f"row {n}: Type {row['Type']!r} is not one of {', '.join(valid_types)}")
+        q, c = quantity[index], cost[index]
+        if not (q == q and abs(q) != float("inf")) or q <= 0:
+            problems.append(f"row {n}: Quantity {row['Quantity']!r} must be a number above 0 (no thousands separators)")
+        if not (c == c and abs(c) != float("inf")) or c < 0:
+            problems.append(f"row {n}: CostBasis {row['CostBasis']!r} must be a number, 0 or more (the total for the position, no thousands separators)")
+        if has_constituents and row["ConstituentTickers"]:
+            names = [t.strip() for t in row["ConstituentTickers"].split(",")]
+            raw_weights = row.get("ConstituentWeights", "")
+            weights = [w.strip() for w in raw_weights.split(",")] if raw_weights else []
+            numeric = pd.to_numeric(pd.Series(weights, dtype=str), errors="coerce")
+            if (
+                len(weights) != len(names)
+                or numeric.isna().any()
+                or not all(is_valid_ticker(t) for t in names)
+            ):
+                problems.append(
+                    f"row {n}: ConstituentTickers and ConstituentWeights must be lists of the "
+                    "same length, valid tickers and numeric weights"
+                )
+
+    if problems:
+        shown = "; ".join(problems[:_CSV_MAX_PROBLEMS])
+        extra = len(problems) - _CSV_MAX_PROBLEMS
+        more = f"; and {extra} more" if extra > 0 else ""
+        raise ValueError(f"The CSV has problems, nothing was imported: {shown}{more}")
+
+    frame["Quantity"], frame["CostBasis"] = quantity, cost
+    return frame
 
 
 def load_portfolio_from_csv(
-    data_dir: str, name: str, csv_text: str
+    data_dir: str, name: str, csv_text: str, replace_existing: bool = True,
 ) -> PortfolioDetail:
     """Import positions from CSV text and upsert them into ``name``.
 
-    Upserts both the portfolio and any new assets. If the portfolio
-    already exists, its positions are replaced (matches the existing
-    ``Ingester`` behaviour).
+    Upserts both the portfolio and any new assets. If the portfolio already
+    exists its positions are replaced (its trade history is left alone), unless
+    ``replace_existing`` is false, which refuses instead. The whole CSV is
+    validated first, so a refused import writes nothing.
 
     Raises:
-        ValueError: ``name`` or ``csv_text`` is empty, a ticker is invalid, or ``name``
-            differs only by case from an existing portfolio.
+        ValueError: ``name`` or ``csv_text`` is empty, the CSV has a problem
+            (a missing column, a bad type, ticker or number, a repeated ticker,
+            no rows), ``name`` differs only by case from an existing portfolio,
+            or ``replace_existing`` is false and ``name`` exists.
     """
     name = _clean_name(name)
     if not (csv_text or "").strip():
         raise ValueError("csv_text is empty.")
-    _check_csv_tickers(csv_text)
+    frame = _parse_csv(csv_text)
 
     db = _get_db(data_dir)
     _refuse_lookalike(db, name)
-    with tempfile.NamedTemporaryFile(
-        mode="w", suffix=".csv", delete=False, encoding="utf-8"
-    ) as tmp:
-        tmp.write(csv_text)
-        tmp_path = tmp.name
-    try:
-        Ingester(db).load_portfolio_from_csv(tmp_path, name)
-    finally:
-        Path(tmp_path).unlink(missing_ok=True)
+    if not replace_existing and name in db.list_portfolios():
+        raise ValueError(f"Portfolio '{name}' already exists.")
+    Ingester(db).load_portfolio_from_frame(frame, name)
     return _detail_from_portfolio(db.get_portfolio(name))
 
 

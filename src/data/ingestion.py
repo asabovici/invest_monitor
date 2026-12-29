@@ -26,12 +26,28 @@ class Ingester:
             import pathlib
             portfolio_name = pathlib.Path(file_path).stem
 
-        df = pd.read_csv(file_path)
-        positions = []
+        df = pd.read_csv(file_path, dtype={"Ticker": str})
+        return self.load_portfolio_from_frame(df, portfolio_name)
 
+    def load_portfolio_from_frame(self, df: pd.DataFrame, portfolio_name: str) -> Portfolio:
+        """Save a portfolio from an already-parsed positions frame.
+
+        The frame has the CSV's columns. A blank or absent ``Sector`` or
+        ``Currency`` keeps the stored asset's value (``USD`` and an empty sector
+        for a ticker the security master does not know yet). Nothing is written
+        until every row has been turned into an asset and a position, so a bad
+        row cannot leave the earlier rows in the security master.
+        """
+        def cell(row, column):
+            value = row.get(column)
+            if value is None or pd.isna(value) or str(value).strip() == "":
+                return None
+            return str(value).strip()
+
+        built = []
         for _, row in df.iterrows():
             constituents = []
-            if pd.notna(row.get("ConstituentTickers")):
+            if cell(row, "ConstituentTickers"):
                 tickers = str(row["ConstituentTickers"]).split(",")
                 weights = [float(w) for w in str(row["ConstituentWeights"]).split(",")]
                 for t, w in zip(tickers, weights):
@@ -41,29 +57,30 @@ class Ingester:
             # A CSV has no income columns and usually no constituents. For a ticker
             # the security master already knows, keep what the CSV cannot express
             # instead of resetting it (add_asset rewrites the whole row). The columns
-            # the CSV does carry (name, type, currency, sector) still follow it.
+            # the CSV does carry (name, type) still follow it; currency and sector
+            # do too, unless the cell is blank.
             stored = self.db.get_asset(ticker)
 
             asset = Asset(
                 ticker=ticker,
-                name=row["Name"],
-                asset_type=AssetType(row["Type"]),
-                currency=row.get("Currency", "USD"),
-                sector=row.get("Sector"),
+                name=str(row["Name"]).strip(),
+                asset_type=AssetType(str(row["Type"]).strip()),
+                currency=cell(row, "Currency") or (stored.currency if stored else "USD"),
+                sector=cell(row, "Sector") or (stored.sector if stored else ""),
                 income_rate=stored.income_rate if stored else 0.0,
                 payment_frequency=stored.payment_frequency if stored else 1,
                 constituents=constituents or (stored.constituents if stored else []),
             )
-
-            self.db.add_asset(asset)
-
-            positions.append(Position(
+            quantity = float(row["Quantity"])
+            built.append((asset, Position(
                 asset=asset,
-                quantity=row["Quantity"],
-                cost_basis=row["CostBasis"] / row["Quantity"],
-            ))
+                quantity=quantity,
+                cost_basis=float(row["CostBasis"]) / quantity,
+            )))
 
-        portfolio = Portfolio(name=portfolio_name, positions=positions)
+        for asset, _ in built:
+            self.db.add_asset(asset)
+        portfolio = Portfolio(name=portfolio_name, positions=[pos for _, pos in built])
         self.db.save_portfolio(portfolio)
         return portfolio
 

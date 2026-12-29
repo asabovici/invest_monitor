@@ -137,3 +137,10 @@ class LoadCsvRequest(BaseModel):
 
     name: str = Field(..., min_length=1)
     csv_text: str = Field(..., min_length=1)
+    replace_existing: bool = Field(
+        True,
+        description=(
+            "When false and a portfolio with this exact name exists, answer 409 and "
+            "write nothing. The default replaces its positions (trades are kept)."
+        ),
+    )
