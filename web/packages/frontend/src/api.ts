@@ -299,11 +299,55 @@ export interface AttributionReport {
   top_detractors: AttributionContributor[]
 }
 
-export const fetchAttribution = async (portfolio: string, dataDir?: string, topN = 10) =>
+/** `start` (YYYY-MM-DD) trims the window; omit it for all recorded history. */
+export const fetchAttribution = async (
+  portfolio: string, dataDir?: string, topN = 10, start?: string | null,
+) =>
   get<AttributionReport>(
-    `/reports/attribution/${seg(portfolio)}${qs({ top_n: topN })}`,
+    `/reports/attribution/${seg(portfolio)}${qs({ top_n: topN, start })}`,
     dataDir,
   )
+
+// ── Benchmarks ───────────────────────────────────────────────────────────────
+
+export interface BenchmarkInfo {
+  name: string
+  description: string
+  weights: Record<string, number>
+}
+
+/** Which of the recipe's tickers had prices. A missing one counts as a 0%
+ *  return at its full weight, so a non-empty `proxies_missing` means the
+ *  numbers are not the recipe's. */
+interface BenchmarkCoverage {
+  proxies_used: string[]
+  proxies_missing: string[]
+}
+
+export interface BenchmarkReturns extends BenchmarkCoverage {
+  name: string
+  dates: string[]
+  daily_returns: number[]
+  /** 0 at the first date. */
+  cumulative_returns: number[]
+}
+
+export interface BenchmarkStats extends BenchmarkCoverage {
+  name: string
+  period_return: number | null
+  vol_annualised: number | null
+  max_drawdown: number | null
+}
+
+export const fetchBenchmarks = () => get<BenchmarkInfo[]>('/benchmarks')
+
+// Names such as "60/40 Classic" contain a slash; seg() encodes it and the
+// route's {name:path} converter takes it back.
+export const fetchBenchmarkReturns = async (name: string, start: string | null, dataDir?: string) =>
+  get<BenchmarkReturns>(`/benchmarks/${seg(name)}/returns${qs({ start })}`, dataDir)
+
+export const fetchBenchmarkStats = async (name: string, start: string | null, dataDir?: string) =>
+  get<BenchmarkStats>(`/benchmarks/${seg(name)}/stats${qs({ start })}`, dataDir)
 
 /** Shared by every request that is not a GET. `body` is omitted for a
  *  DELETE. A 204, or any empty body, resolves to `undefined` rather than
