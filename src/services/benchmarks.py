@@ -5,6 +5,8 @@ Slice 5 of the API refactor — see API_REFACTOR_PLAN.md §5.
 
 from __future__ import annotations
 
+import os
+
 from datetime import date
 from typing import Iterable
 
@@ -23,6 +25,7 @@ from src.benchmarks import (
     benchmark_stats as _bench_stats,
 )
 from src.services._db import _get_db
+from src.services.tickers import price_path
 
 
 # ── Catalogue ────────────────────────────────────────────────────────────────
@@ -53,6 +56,31 @@ def _series_to_lists(series: pd.Series) -> tuple[list[date], list[float]]:
     return dates, values
 
 
+def _has_stored_price(data_dir: str, ticker: str, start_str: str | None) -> bool:
+    """Whether ``ticker`` has a stored price on or after ``start_str``.
+
+    Read from the price file itself: ``Database.get_historical_prices`` fills a
+    ticker with no file with a constant 1.0, which would look like data.
+    """
+    path = price_path(data_dir, ticker)
+    if path is None or not os.path.exists(path):
+        return False
+    prices = pd.read_parquet(path)
+    if start_str:
+        prices = prices[prices.index >= start_str]
+    return bool(prices["price"].notna().any()) if "price" in prices.columns else False
+
+
+def _proxy_coverage(bench, data_dir: str, start_str: str | None) -> tuple[list[str], list[str]]:
+    """Split the recipe's proxies into those with a price in the window and those without.
+
+    A proxy without prices is not left out of the series: the database fills it
+    with a constant price, so it counts as a 0% return at its full weight.
+    """
+    used = [t for t in bench.proxies if _has_stored_price(data_dir, t, start_str)]
+    return used, [t for t in bench.proxies if t not in used]
+
+
 def benchmark_returns(
     data_dir: str,
     benchmark_name: str,
@@ -67,11 +95,14 @@ def benchmark_returns(
 
     dates_d, daily_vals = _series_to_lists(daily)
     _, cum_vals = _series_to_lists(cum)
+    used, missing = _proxy_coverage(bench, data_dir, start_str)
     return BenchmarkReturnsSeries(
         name=bench.name,
         dates=dates_d,
         daily_returns=daily_vals,
         cumulative_returns=cum_vals,
+        proxies_used=used,
+        proxies_missing=missing,
     )
 
 
@@ -85,11 +116,14 @@ def benchmark_stats(
     db = _get_db(data_dir)
     start_str = start.isoformat() if isinstance(start, date) else start
     stats = _bench_stats(bench, db, start_date=start_str)
+    used, missing = _proxy_coverage(bench, data_dir, start_str)
     return BenchmarkStats(
         name=bench.name,
         period_return=stats.get("period_return"),
         vol_annualised=stats.get("vol_annualised"),
         max_drawdown=stats.get("max_drawdown"),
+        proxies_used=used,
+        proxies_missing=missing,
     )
 
 

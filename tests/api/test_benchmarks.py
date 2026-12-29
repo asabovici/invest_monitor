@@ -67,3 +67,12 @@ def test_compare_unknown_benchmark_404(client: TestClient) -> None:
         headers=DEMO_HEADERS,
     )
     assert r.status_code == 404
+
+
+def test_slash_name_encoded_reaches_route(client: TestClient) -> None:
+    """The browser sends `60/40` as `60%2F40` (seg() in api.ts)."""
+    r = client.get(
+        "/benchmarks/60%2F40%20Classic/stats", headers={"X-Data-Dir": "data_demo"}
+    )
+    assert r.status_code == 200
+    assert r.json()["proxies_missing"] == ["VTI", "BND"]

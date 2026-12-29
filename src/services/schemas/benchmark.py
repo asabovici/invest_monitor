@@ -26,6 +26,17 @@ class BenchmarkReturnsSeries(BaseModel):
     cumulative_returns: list[float] = Field(
         ..., description="Compounded series rebased to 0 at the first date."
     )
+    proxies_used: list[str] = Field(
+        default_factory=list,
+        description="Proxy tickers with at least one price in the window, in recipe order.",
+    )
+    proxies_missing: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Proxy tickers with no price in the window. They count as a 0% return "
+            "at their full weight, so a non-empty list means the series is not the recipe."
+        ),
+    )
 
 
 class BenchmarkStats(BaseModel):
@@ -33,6 +44,17 @@ class BenchmarkStats(BaseModel):
     period_return: float | None = None
     vol_annualised: float | None = None
     max_drawdown: float | None = None
+    proxies_used: list[str] = Field(
+        default_factory=list,
+        description="Proxy tickers with at least one price in the window, in recipe order.",
+    )
+    proxies_missing: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Proxy tickers with no price in the window. They count as a 0% return "
+            "at their full weight, so a non-empty list means the series is not the recipe."
+        ),
+    )
 
 
 class BenchmarkComparison(BaseModel):

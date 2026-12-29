@@ -1,6 +1,12 @@
 """Tests for src/services/benchmarks.py against the demo dataset."""
 
+import os
+import shutil
+
+import pandas as pd
 import pytest
+
+from src.services._db import reset_db_cache
 
 from src.services.benchmarks import (
     benchmark_returns,
@@ -48,3 +54,38 @@ def test_compare_to_benchmark_aligns_dates() -> None:
     assert len(comp.benchmark_cumulative_returns) == len(comp.dates)
     # Portfolio stats should be populated from the persisted daily metrics.
     assert comp.portfolio_stats.period_return is not None
+
+
+# ── Proxy coverage ───────────────────────────────────────────────────────────
+
+
+@pytest.fixture
+def bench_dir(tmp_path):
+    """Demo data (no benchmark prices) plus a VTI price file only."""
+    dest = tmp_path / "data"
+    shutil.copytree("data_demo", dest)
+    idx = pd.bdate_range("2024-01-02", periods=300)
+    prices = [100 * 1.001 ** i for i in range(len(idx))]
+    pd.DataFrame({"price": prices}, index=idx).rename_axis("date").to_parquet(
+        os.path.join(dest, "prices", "VTI.parquet"))
+    reset_db_cache()
+    yield str(dest)
+    reset_db_cache()
+
+
+def test_partial_benchmark_reports_missing_proxy(bench_dir):
+    r = benchmark_returns(bench_dir, "60/40 Classic")
+    assert r.proxies_used == ["VTI"] and r.proxies_missing == ["BND"]
+    s = benchmark_stats(bench_dir, "60/40 Classic")
+    assert s.proxies_used == ["VTI"] and s.proxies_missing == ["BND"]
+
+
+def test_benchmark_with_no_prices_reports_all_missing(bench_dir):
+    s = benchmark_stats(bench_dir, "Larry Portfolio (Swedroe)")
+    assert s.proxies_used == [] and s.proxies_missing == ["IJS", "IEI"]
+    assert s.period_return is None
+
+
+def test_proxy_before_start_counts_as_missing(bench_dir):
+    s = benchmark_stats(bench_dir, "60/40 Classic", start="2030-01-01")
+    assert s.proxies_used == []
