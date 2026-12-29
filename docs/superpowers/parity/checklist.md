@@ -1,6 +1,6 @@
 # Streamlit to Rayfin app: parity checklist
 
-Rows come from the spec's "Screen inventory to deliver". Status after plan 2d
+Rows come from the spec's "Screen inventory to deliver". Status after plan 2e
 (2026-12-29). `plan N` says which later plan owns the work.
 
 ## Verified in plan 2 (Trades)
@@ -74,6 +74,26 @@ Streamlit's figures are the outlier. SCHAB total return was not compared with St
 
 - Firefox and Safari: only Chromium was used.
 - Every portfolio: screens were swept for SCHAB and All only.
+
+## Verified in plan 2e (benchmarks on Attribution, Prices screen)
+
+Run in headless Chromium against **scratch copies of the demo dataset** used as both Live and Demo, with the live
+`VTI` and `TLT` price files copied in so benchmarks had partial data, and Demo Brokerage's metrics cut at Oct 1 in
+the copy to get a period with no history. `data/` and `data_demo/` were checksummed before and after and did not
+change. 24 checks, all passing on two consecutive runs:
+
+- Prices under All: the five largest tickers start picked; the three charts draw; unpicking removes a line; Scale to 100 off shows `$` ticks; 1M sends a start and All none. Under Demo Retirement the options are its three tickers. Picking only `USD_DEMO` shows "No stored prices".
+- Attribution on Demo Retirement: picking 60/40 Classic draws one dashed line, a row "1 of 2" and the warning "Built from VTI only; BND has no prices and counts as 0%"; the `vs 60/40 Classic` stat appears. Under All the benchmark requests start at the portfolio's first day (2024-06-05). Larry Portfolio shows "No prices for any of its tickers" and no line. 1Y keeps the table.
+- A period with no metrics (1M on the cut copy) shows "No recorded history … in 1M", and the period buttons stay available to leave it.
+- No horizontal overflow at 400 px on Prices and Attribution; no page errors.
+
+Found and fixed during the run: under All the benchmark was requested without a start, so it covered VTI from 2021
+against a portfolio window from 2024, and "vs 60/40" compared different periods (-66.93%).
+
+**Data finding (not changed):** a benchmark proxy with no price file is filled by `Database.get_historical_prices`
+with a constant 1.0, so it counts as a 0% return at its full weight. `src/benchmarks.py`'s docstring says weights are
+renormalised over the proxies with data, which only holds for gaps inside existing files. On the live data only VTI,
+TLT and VTV of the 13 proxies have prices; `invest-monitor benchmarks fetch` fills the rest.
 
 ## Verified in plan 2d (group scope)
 
@@ -151,7 +171,7 @@ position to an empty portfolio shows it in the sidebar after a reload.
 | Aggregate exposure | 819-931 | Exposure | ported; look-through toggle not compared |
 | Risk comparison and drawdown across portfolios | 990-1039 | Risk (single portfolio) | partial: cross-portfolio comparison todo |
 | Income projection | 1040-1150 | Income | ported, verified |
-| Performance attribution | 1151-1382 | Attribution | ported; benchmarks todo (plan 2) |
+| Performance attribution | 1151-1382 | Attribution | ported, verified (plan 2e): period picker, benchmark overlays (dashed), benchmark stats, vs first benchmark. **Behaviour change:** a benchmark missing some of its tickers' prices is flagged (they count as 0%), and benchmarks start at the portfolio's first day in the window (Streamlit started them at the period start). Group scope still shows "Pick a portfolio" |
 | Wealth projection (method, SWR, presets, correlation editor) | 1383-1979 | Projection | partial: needs service extraction (plan 2) |
 | Agent chat: Risk, Wealth, Research, PM, CIO | 1980-2138 | none | todo (plan 3) |
 | Load past context; save summary; clear | 1995-2100 | none | todo (plan 3) |
@@ -159,7 +179,7 @@ position to an empty portfolio shows it in the sidebar after a reload.
 | Schedule with systemd | 2269-2327 | none | todo (plan 3; needs API and confirm dialog) |
 | Production: recent runs, issues | 2331-2376 | none | todo (plan 3) |
 | Overview tab (holdings, group memberships) | 2402-2538 | Holdings | partial: group memberships todo |
-| Price History tab | 2539-2604 | Performance (rebased returns) | partial: price chart todo (plan 2) |
+| Price History tab | 2539-2604 | `views/Prices.tsx` | ported, verified (plan 2e): tickers from the scope (portfolio, group or All), price (scaled to 100 or $), cumulative and daily returns as lines, periods 1M-All. Daily returns are lines, not Streamlit's overlaid bars |
 | Exposure tab | 2605-2693 | Exposure | ported |
 | Risk tab | 2694-2784 | Risk | ported; VaR and volatility differ from Streamlit (see above) |
 | Sector Stress tab | 2785-2953 | Stress | ported; refresh betas todo |

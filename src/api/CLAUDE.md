@@ -45,10 +45,10 @@ the authoritative list. High-level groupings:
 |---|---|
 | `/portfolios` | List / detail, create / delete (delete also removes the portfolio's trades, group memberships and daily metrics; irreversible) / load-csv / update-positions, per-position `POST {name}/positions` (add, blends cost), `PATCH` and `DELETE {name}/positions/{ticker}`, plus convenience `{name}/groups` and `{name}/trades` reads |
 | `/assets` | Security master: list, add (`POST`), edit one asset (`PATCH {ticker}`); no delete |
-| `/prices` | `/latest`, `/history`, `/collect` (long-running) |
+| `/prices` | `/latest`, `/history`, `/returns` (prices plus daily and cumulative returns, at most 20 tickers; tickers with no stored price in the window are listed in `missing`), `/collect` (long-running) |
 | `/reports/{kind}/{portfolio}` | `risk`, `exposure`, `income`, `correlation`, `attribution` |
 | `/scenarios` | `/stress`, `/mc`, `/regimes` listings; `POST /stress/{portfolio}` runs |
-| `/benchmarks` | List + `/{name:path}/{returns,stats}` + `/compare/{portfolio}` |
+| `/benchmarks` | List + `/{name:path}/{returns,stats}` + `/compare/{portfolio}`. Returns and stats carry `proxies_used` / `proxies_missing`: a proxy with no price file counts as a 0% return at full weight, so a non-empty `proxies_missing` means the numbers are not the recipe's |
 | `/groups` | CRUD + atomic `/members` replace; per-member add/remove |
 | `/trades` | List (with `?portfolio_name=` filter), record |
 | `/agents` | `/kinds`, `/{kind}/sessions`, message / prime / history / end |

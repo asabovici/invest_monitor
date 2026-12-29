@@ -28,7 +28,8 @@ npm run lint
 | `views/Risk.tsx` | `/risk` | Success ring, fan chart, trailing metrics |
 | `views/Income.tsx` | `/income` | Projection by type, account and holding |
 | `views/Performance.tsx` | `/performance` | Rebased cumulative returns, Top 10 / Bottom 10 / All holdings table |
-| `views/Attribution.tsx` | `/reports/attribution/{portfolio}` | Per-portfolio; needs a scope |
+| `views/Prices.tsx` | `/dashboard` + `/prices/returns` | Tickers from the scope (largest 5 picked to start, at most 20); price (Scale to 100 on by default, else `$`), cumulative and daily returns as lines; periods 1M-All. Tickers without stored prices are named in a note |
+| `views/Attribution.tsx` | `/reports/attribution/{portfolio}` + `/benchmarks` | Per-portfolio; needs a scope. Period picker (1M-All) and benchmark picker sit in their own card in every state. Benchmarks are fetched from the portfolio's first day in the window, drawn dashed, and listed with "proxies with prices" and a warning when some are missing |
 | `views/Projection.tsx` | `/risk` | Goal projection fan chart (same endpoint as Risk) |
 | `views/Stress.tsx` | `/scenarios/stress/{portfolio}` | Per-portfolio; one scenario at a time |
 | `views/Correlation.tsx` | `/reports/correlation/{portfolio}` | Per-portfolio heatmap + top pairs; flat-price tickers shown n/a |
