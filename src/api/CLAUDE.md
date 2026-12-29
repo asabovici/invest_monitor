@@ -61,10 +61,13 @@ the authoritative list. High-level groupings:
 | `/income` | Portfolio-wide income projection |
 | `/health` | Liveness probe |
 
-All four screen endpoints take an optional `?portfolio=` to scope the
-payload to one account; omitting it spans every account. An unknown name
-is a 404; a real-but-empty portfolio is a 200 with zeroes on `/dashboard`
-and a 400 on the other three, which have nothing to compute.
+The screen endpoints (`/dashboard`, `/exposure`, `/risk`, `/income`,
+`/performance`) take an optional `?portfolio=` to scope the payload to one
+account, **or** `?group=` to scope it to a portfolio group's members;
+omitting both spans every account, and sending both is a 400. An unknown
+portfolio or group is a 404; a real-but-empty portfolio, or a group with no
+non-empty member, is a 200 with zeroes on `/dashboard` and a 400 on the
+others, which have nothing to compute.
 
 ### Screen endpoints vs resource endpoints
 
