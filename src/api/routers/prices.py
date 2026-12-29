@@ -13,6 +13,7 @@ from src.services.schemas.price import (
     CollectionResult,
     LatestPriceResponse,
     PriceHistory,
+    PriceReturns,
 )
 from src.services import prices as prices_service
 
@@ -56,6 +57,22 @@ def get_price_history(
 ) -> PriceHistory:
     """Aligned-date price history for one or more tickers."""
     return prices_service.get_price_history(data_dir, _parse_tickers(tickers), start=start)
+
+
+@router.get("/returns", response_model=PriceReturns)
+def get_price_returns(
+    data_dir: Annotated[str, Depends(data_dir_dep)],
+    tickers: Annotated[str, Query(description="Comma-separated tickers, at most 20.")],
+    start: Annotated[
+        date | None,
+        Query(description="ISO date; the window starts here. Omit for all history."),
+    ] = None,
+) -> PriceReturns:
+    """Prices, daily returns and cumulative returns, aligned by date.
+
+    Tickers with no stored price in the window are listed in ``missing``.
+    """
+    return prices_service.get_price_returns(data_dir, _parse_tickers(tickers), start=start)
 
 
 @router.post("/collect", response_model=CollectionResult)

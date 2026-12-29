@@ -34,6 +34,27 @@ class PriceHistory(BaseModel):
     prices: dict[str, list[float | None]]
 
 
+class PriceReturns(BaseModel):
+    """Prices plus daily and cumulative returns, aligned to one ascending date list.
+
+    Per ticker, every list is the same length as ``dates`` and holds ``None``
+    where there is no sample. The daily return is the change from the previous
+    *stored* price (``None`` for the first one). The cumulative return starts at
+    0 at the ticker's first price in the window, so a ticker that starts
+    mid-window still begins at 0%.
+    """
+
+    tickers: list[str]
+    dates: list[date]
+    prices: dict[str, list[float | None]]
+    daily_returns: dict[str, list[float | None]]
+    cumulative_returns: dict[str, list[float | None]]
+    missing: list[str] = Field(
+        default_factory=list,
+        description="Requested tickers with no stored price in the window.",
+    )
+
+
 class CollectPricesRequest(BaseModel):
     """Body for ``POST /prices/collect``."""
 

@@ -11,6 +11,7 @@ from src.services.prices import (
     collect_prices,
     get_latest_prices,
     get_price_history,
+    get_price_returns,
     price_history_to_dataframe,
 )
 
@@ -118,3 +119,57 @@ def test_collect_prices_for_unknown_portfolio_raises(tmp_path, monkeypatch) -> N
     monkeypatch.setitem(sys.modules, "yfinance", _fake_yfinance())
     with pytest.raises(ValueError):
         collect_prices(str(tmp_path), period="1mo", portfolio_name="never-was")
+
+
+# ── Returns ──────────────────────────────────────────────────────────────────
+
+D0, D1, D2 = date(2024, 1, 2), date(2024, 1, 3), date(2024, 1, 4)
+
+
+@pytest.fixture
+def ret_dir(tmp_path):
+    """Demo data plus AAA on D0-D2 and BBB on D1-D2 only."""
+    import os
+    import shutil
+
+    from src.services._db import reset_db_cache
+
+    dest = tmp_path / "data"
+    shutil.copytree(DEMO, dest)
+    for ticker, days, prices in (
+        ("AAA", [D0, D1, D2], [100.0, 110.0, 99.0]),
+        ("BBB", [D1, D2], [50.0, 55.0]),
+    ):
+        idx = pd.DatetimeIndex([pd.Timestamp(d) for d in days], name="date")
+        pd.DataFrame({"price": prices}, index=idx).to_parquet(
+            os.path.join(dest, "prices", f"{ticker}.parquet"))
+    reset_db_cache()
+    yield str(dest)
+    reset_db_cache()
+
+
+def test_returns_daily_and_cumulative(ret_dir) -> None:
+    r = get_price_returns(ret_dir, ["AAA", "BBB", "ZZZ"])
+    assert r.dates == [D0, D1, D2]
+    assert r.daily_returns["AAA"] == [None, pytest.approx(0.10), pytest.approx(-0.10)]
+    assert r.cumulative_returns["AAA"] == [0.0, pytest.approx(0.10), pytest.approx(-0.01)]
+    # Starts mid-window: null before its first price, then 0%.
+    assert r.daily_returns["BBB"] == [None, None, pytest.approx(0.10)]
+    assert r.cumulative_returns["BBB"] == [None, 0.0, pytest.approx(0.10)]
+    assert r.missing == ["ZZZ"] and r.prices["ZZZ"] == [None, None, None]
+
+
+def test_start_rebases_cumulative(ret_dir) -> None:
+    r = get_price_returns(ret_dir, ["AAA"], start=D1)
+    assert r.dates == [D1, D2]
+    assert r.cumulative_returns["AAA"] == [0.0, pytest.approx(-0.10)]
+
+
+def test_all_missing_is_empty_not_error(ret_dir) -> None:
+    r = get_price_returns(ret_dir, ["ZZZ"])
+    assert r.dates == [] and r.missing == ["ZZZ"]
+
+
+def test_more_than_20_tickers_refused(ret_dir) -> None:
+    with pytest.raises(ValueError, match="At most 20"):
+        get_price_returns(ret_dir, [f"T{i}" for i in range(21)])

@@ -17,6 +17,7 @@ from src.services.schemas.price import (
     CollectionResult,
     LatestPriceResponse,
     PriceHistory,
+    PriceReturns,
 )
 from src.services._db import _get_db
 
@@ -74,6 +75,85 @@ def get_price_history(
         else:
             prices[t] = [None] * len(dates)
     return PriceHistory(tickers=tickers, dates=dates, prices=prices)
+
+
+MAX_RETURN_TICKERS = 20
+
+
+def _none_list(s: pd.Series) -> list[float | None]:
+    return [None if pd.isna(v) else float(v) for v in s.tolist()]
+
+
+def get_price_returns(
+    data_dir: str,
+    tickers: Iterable[str],
+    start: date | str | None = None,
+) -> PriceReturns:
+    """Prices, daily returns and cumulative returns for up to 20 tickers.
+
+    Reads each ticker's price file directly: ``Database.get_historical_prices``
+    fills a ticker with no file with a constant 1.0, which would show as a flat
+    line instead of being reported in ``missing``.
+
+    Raises:
+        ValueError: more than 20 tickers, or an invalid ticker.
+    """
+    import os
+
+    from src.services.tickers import is_valid_ticker, price_path
+
+    tickers = list(tickers)
+    if len(tickers) > MAX_RETURN_TICKERS:
+        raise ValueError(f"At most {MAX_RETURN_TICKERS} tickers per request.")
+    bad = [t for t in tickers if not is_valid_ticker(t)]
+    if bad:
+        raise ValueError(f"Invalid ticker(s): {', '.join(bad)}")
+    start_ts = pd.Timestamp(start) if start else None
+
+    series: dict[str, pd.Series] = {}
+    for t in tickers:
+        path = price_path(data_dir, t)
+        if path is None or not os.path.exists(path):
+            continue
+        s = pd.read_parquet(path)["price"].dropna()
+        s.index = pd.to_datetime(s.index).normalize()
+        s = s[~s.index.duplicated(keep="last")].sort_index()
+        if start_ts is not None:
+            s = s[s.index >= start_ts]
+        if not s.empty:
+            series[t] = s
+
+    missing = [t for t in tickers if t not in series]
+    if not series:
+        empty: dict[str, list[float | None]] = {t: [] for t in tickers}
+        return PriceReturns(
+            tickers=tickers, dates=[], prices=empty, daily_returns=dict(empty),
+            cumulative_returns=dict(empty), missing=missing,
+        )
+
+    index = sorted(set().union(*(s.index for s in series.values())))
+    prices: dict[str, list[float | None]] = {}
+    daily: dict[str, list[float | None]] = {}
+    cumulative: dict[str, list[float | None]] = {}
+    for t in tickers:
+        s = series.get(t)
+        if s is None:
+            prices[t] = daily[t] = cumulative[t] = [None] * len(index)
+            continue
+        # Changes between stored prices, then put back on the shared axis, so a
+        # day the ticker has no price is None rather than a 0% move.
+        prices[t] = _none_list(s.reindex(index))
+        daily[t] = _none_list(s.pct_change().reindex(index))
+        cumulative[t] = _none_list((s / s.iloc[0] - 1.0).reindex(index))
+
+    return PriceReturns(
+        tickers=tickers,
+        dates=[d.date() for d in index],
+        prices=prices,
+        daily_returns=daily,
+        cumulative_returns=cumulative,
+        missing=missing,
+    )
 
 
 def price_history_to_dataframe(history: PriceHistory) -> pd.DataFrame:
