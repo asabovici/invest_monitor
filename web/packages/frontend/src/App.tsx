@@ -10,6 +10,7 @@ import { Income } from './views/Income'
 import { Performance } from './views/Performance'
 import { Portfolios } from './views/Portfolios'
 import { Positions } from './views/Positions'
+import { Prices } from './views/Prices'
 import { Projection } from './views/Projection'
 import { Risk } from './views/Risk'
 import { SecurityMaster } from './views/SecurityMaster'
@@ -17,11 +18,11 @@ import { Stress } from './views/Stress'
 import { Trades } from './views/Trades'
 
 type View =
-  | 'dashboard' | 'holdings' | 'performance' | 'attribution'
+  | 'dashboard' | 'holdings' | 'performance' | 'prices' | 'attribution'
   | 'exposure' | 'risk' | 'correlation' | 'stress' | 'projection' | 'income' | 'trades' | 'positions' | 'securities' | 'portfolios' | 'groups'
 
 const VIEWS: View[] = [
-  'dashboard', 'holdings', 'performance', 'attribution', 'exposure', 'risk',
+  'dashboard', 'holdings', 'performance', 'prices', 'attribution', 'exposure', 'risk',
   'correlation', 'stress', 'projection', 'income', 'trades', 'positions', 'securities', 'portfolios', 'groups',
 ]
 
@@ -81,6 +82,10 @@ const NAV: { id: View; label: string; icon: ReactNode }[] = [
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
       <path d="M3 17l5-6 4 4 4-7 5 5" /><path d="M3 21h18" />
     </svg>) },
+  { id: 'prices', label: 'Prices', icon: (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+      <path d="M3 3v18h18" /><path d="M7 15l3-5 3 3 4-7" /><path d="M7 19v-2M11 19v-4M15 19v-3M19 19v-6" />
+    </svg>) },
   { id: 'attribution', label: 'Attribution', icon: (
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
       <path d="M4 20V10M10 20V4M16 20v-7M22 20H2" />
@@ -133,7 +138,7 @@ const NAV: { id: View; label: string; icon: ReactNode }[] = [
 ]
 
 const TITLES: Record<View, string> = {
-  dashboard: 'Portfolio', holdings: 'Holdings', performance: 'Performance',
+  dashboard: 'Portfolio', holdings: 'Holdings', performance: 'Performance', prices: 'Prices',
   attribution: 'Attribution', exposure: 'Exposure', risk: 'Risk',
   correlation: 'Correlation', stress: 'Stress test', projection: 'Projection', income: 'Income',
   trades: 'Trades', positions: 'Positions', securities: 'Security master',
@@ -286,6 +291,8 @@ export default function App() {
           <Holdings {...props} />
         ) : route.view === 'performance' ? (
           <Performance {...props} />
+        ) : route.view === 'prices' ? (
+          <Prices {...props} />
         ) : route.view === 'attribution' ? (
           <Attribution {...props} />
         ) : route.view === 'exposure' ? (

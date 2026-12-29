@@ -259,6 +259,22 @@ export interface PerformanceReport {
   excluded: string[]
 }
 
+export interface PriceReturns {
+  tickers: string[]
+  dates: string[]
+  /** Per ticker, index-for-index with `dates`; null where there is no sample. */
+  prices: Record<string, (number | null)[]>
+  daily_returns: Record<string, (number | null)[]>
+  /** 0 at each ticker's first price in the window. */
+  cumulative_returns: Record<string, (number | null)[]>
+  /** Requested tickers with no stored price in the window. */
+  missing: string[]
+}
+
+/** At most 20 tickers (the API answers 400 above that). */
+export const fetchPriceReturns = (tickers: string[], start: string | null, dataDir?: string) =>
+  get<PriceReturns>(`/prices/returns${qs({ tickers: tickers.join(','), start })}`, dataDir)
+
 export const fetchPerformance = (
   dataDir?: string, portfolio?: string | null, start?: string | null,
   group?: string | null,

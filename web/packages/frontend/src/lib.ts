@@ -36,6 +36,15 @@ export function cssVar(name: string): string {
 }
 export const colorForType = (t: string) => cssVar(SLOT[t] ?? '--c4')
 
+/** A fixed palette slot per name (a ticker, a benchmark), from a hash of the
+ *  name — so picking or unpicking another one never repaints this one. With
+ *  more names than slots two can share a colour; the readout names each line. */
+export const colorForKey = (key: string) => {
+  let h = 0
+  for (const ch of key) h = (h * 31 + ch.charCodeAt(0)) >>> 0
+  return cssVar(`--c${(h % 5) + 1}`)
+}
+
 /** Element width, tracked so SVG charts can re-render on resize. */
 export function useWidth<T extends HTMLElement>() {
   const ref = useRef<T>(null)
