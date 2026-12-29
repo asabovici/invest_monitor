@@ -22,6 +22,7 @@ from src.services.schemas.portfolio import (
 )
 from src.data.ingestion import Ingester
 from src.services._db import _get_db
+from src.services.names import clean_name, fold as _fold
 from src.services.tickers import is_valid_ticker, stored_ticker
 from src.models import Asset, AssetType, Portfolio, Position
 
@@ -85,44 +86,9 @@ def _detail_from_portfolio(portfolio: Portfolio) -> PortfolioDetail:
 # ── Mutations ──────────────────────────────────────────────────────────────────
 
 
-_MAX_NAME_LENGTH = 64
-
-# Characters that render as nothing, or reorder the text around them, so two
-# different names can look identical (or one can read as another). Zero-width
-# joiners and non-joiners are NOT here: emoji sequences and some scripts need them.
-_INVISIBLE_IN_NAMES = frozenset(
-    [0x00AD, 0x061C, 0x200B, 0x200E, 0x200F, 0x2028, 0x2029, 0x2060, 0xFEFF]
-    + list(range(0x202A, 0x202F)) + list(range(0x2066, 0x206A))
-)
-
-
 def _clean_name(name: str | None) -> str:
-    """Strip and validate a new portfolio name.
-
-    A name ends up in URL paths (``/portfolios/{name}``) and in the hash route,
-    so a ``/`` or ``\\`` would make it unreachable, ``.`` and ``..`` would be
-    resolved by the browser as path steps (``DELETE /portfolios/..`` is
-    ``DELETE /``), and control characters are never intended. Everything else, including spaces, ``&``, ``%``, ``#``
-    and ``?``, is fine because clients percent-encode it.
-    """
-    # NFC, so a composed and a decomposed "é" are the same name.
-    name = unicodedata.normalize("NFC", (name or "").strip())
-    if not name:
-        raise ValueError("Portfolio name is required.")
-    if name in (".", ".."):
-        raise ValueError("Portfolio name cannot be . or .. (a URL resolves them as path steps).")
-    if any(c in "/\\" or ord(c) < 32 or ord(c) == 127 for c in name):
-        raise ValueError("Portfolio name cannot contain / or \\ or control characters.")
-    if any(ord(c) in _INVISIBLE_IN_NAMES for c in name):
-        raise ValueError("Portfolio name cannot contain invisible or text-direction characters.")
-    if len(name) > _MAX_NAME_LENGTH:
-        raise ValueError(f"Portfolio name is limited to {_MAX_NAME_LENGTH} characters.")
-    return name
-
-
-def _fold(name: str) -> str:
-    """The key two names must not share: normalised, then case-folded (so ``ß`` == ``ss``)."""
-    return unicodedata.normalize("NFC", name).casefold()
+    """Strip and validate a new portfolio name (rules in ``src.services.names``)."""
+    return clean_name(name, "Portfolio")
 
 
 def _refuse_lookalike(db, name: str) -> None:

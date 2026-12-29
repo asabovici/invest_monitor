@@ -8,6 +8,7 @@ behaviour (e.g. add_to_group rejects unknown group / portfolio names).
 from __future__ import annotations
 
 from src.services._db import _get_db
+from src.services.names import clean_name, fold
 from src.services.schemas.group import GroupDetail, GroupInfo
 
 
@@ -47,14 +48,23 @@ def get_group(data_dir: str, name: str) -> GroupDetail:
 
 
 def create_group(data_dir: str, name: str, description: str = "") -> GroupDetail:
-    """Idempotent create: re-creating updates the description only.
+    """Idempotent create: re-creating the exact name updates the description only.
 
-    Raises ``ValueError`` for empty names.
+    The name follows the portfolio-name rules (``src.services.names``): it ends
+    up in URL paths, so ``/``, ``\\``, ``.``, ``..``, control and invisible
+    characters and more than 64 characters are refused.
+
+    Raises ``ValueError`` for a bad name, or for one that differs only by case
+    from an existing group (``tax`` clashes with ``Tax``).
     """
-    name = (name or "").strip()
-    if not name:
-        raise ValueError("Group name is required.")
+    name = clean_name(name, "Group")
     db = _get_db(data_dir)
+    for existing in db.list_groups():
+        if existing != name and fold(existing) == fold(name):
+            raise ValueError(
+                f"Group '{existing}' already exists (names are not case-sensitive). "
+                f"Use '{existing}', or pick a different name."
+            )
     db.create_group(name, description=description)
     return get_group(data_dir, name)
 
@@ -118,7 +128,7 @@ def set_group_members(
     invalid = [p for p in portfolio_names if p not in valid]
     if invalid:
         raise ValueError(f"Unknown portfolios: {invalid!r}")
-    db.set_group_members(group_name, portfolio_names)
+    db.set_group_members(group_name, list(dict.fromkeys(portfolio_names)))
     return get_group(data_dir, group_name)
 
 
@@ -148,7 +158,7 @@ def set_groups_for_portfolio(
     invalid = [g for g in group_names if g not in valid]
     if invalid:
         raise ValueError(f"Unknown groups: {invalid!r}")
-    db.set_groups_for_portfolio(portfolio_name, group_names)
+    db.set_groups_for_portfolio(portfolio_name, list(dict.fromkeys(group_names)))
     return db.get_groups_for_portfolio(portfolio_name)
 
 
