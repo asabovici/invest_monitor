@@ -306,6 +306,7 @@ def get_risk(
     monthly_contribution: float = 0.0,
     num_simulations: int = 2000,
     portfolio: str | None = None,
+    group: str | None = None,
 ) -> RiskReport:
     """Risk metrics plus a Monte Carlo projection for the portfolio.
 
@@ -313,6 +314,8 @@ def get_risk(
     portfolio. The weights are read off the scoped snapshot, so the
     projection is fitted to that account's actual mix rather than being
     resliced from an aggregate fit.
+
+    ``group`` scopes to a portfolio group's members (see ``get_snapshot``).
 
     Raises:
         ValueError: no priced holdings, no usable return history, an
@@ -327,7 +330,7 @@ def get_risk(
 
     from src.services.dashboard import get_snapshot
 
-    snap = get_snapshot(data_dir, portfolio=portfolio)
+    snap = get_snapshot(data_dir, portfolio=portfolio, group=group)
     if not snap.holdings:
         raise ValueError("No priced holdings — nothing to model.")
 

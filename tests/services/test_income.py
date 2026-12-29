@@ -160,3 +160,14 @@ class TestPortfolioScoping:
     def test_unknown_portfolio_is_not_found(self, data_dir):
         with pytest.raises(ValueError, match="not found"):
             income.get_income(data_dir, portfolio="No Such Account")
+
+
+def test_group_income_covers_only_members(data_dir):
+    from src.services import groups
+
+    groups.create_group(data_dir, "Retire")
+    groups.set_group_members(data_dir, "Retire", ["Demo Retirement"])
+    g = income.get_income(data_dir, group="Retire")
+    one = income.get_income(data_dir, portfolio="Demo Retirement")
+    assert g.annual_income == pytest.approx(one.annual_income, abs=0.01)
+    assert {r.account for r in g.holdings} <= {"Demo Retirement"}

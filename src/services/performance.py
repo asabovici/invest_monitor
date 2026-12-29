@@ -35,19 +35,24 @@ def _history(data_dir: str, ticker: str) -> pd.Series | None:
 
 
 def get_performance(
-    data_dir: str, portfolio: str | None = None, start: str | None = None
+    data_dir: str,
+    portfolio: str | None = None,
+    start: str | None = None,
+    group: str | None = None,
 ) -> PerformanceReport:
     """Cumulative return per holding, plus the value-weighted blend.
 
     ``portfolio`` scopes to one account; ``None`` spans every portfolio.
     ``start`` trims the window; ``None`` uses all available history.
 
+    ``group`` scopes to a portfolio group's members (see ``get_snapshot``).
+
     Raises:
         ValueError: unknown ``portfolio``, or no holding has price history.
     """
     from src.services.dashboard import get_snapshot
 
-    snap = get_snapshot(data_dir, portfolio=portfolio)
+    snap = get_snapshot(data_dir, portfolio=portfolio, group=group)
 
     frames: dict[str, pd.Series] = {}
     excluded: list[str] = []

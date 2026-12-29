@@ -30,7 +30,7 @@ function BucketBars({ buckets, colorOf }: { buckets: IncomeBucket[]; colorOf: (b
 }
 
 export function Income(
-  { dataDir, portfolio }: { dataDir: string; portfolio: string | null },
+  { dataDir, portfolio, group }: { dataDir: string; portfolio: string | null; group: string | null },
 ) {
   const [rep, setRep] = useState<IncomeReport | null>(null)
   const [error, setError] = useState<ApiError | null>(null)
@@ -39,11 +39,11 @@ export function Income(
   useEffect(() => {
     let live = true
     setRep(null); setError(null)
-    fetchIncome(dataDir, portfolio)
+    fetchIncome(dataDir, portfolio, group)
       .then((d) => live && setRep(d))
       .catch((e) => live && setError(e instanceof ApiError ? e : new ApiError(0, String(e))))
     return () => { live = false }
-  }, [dataDir, portfolio])
+  }, [dataDir, portfolio, group])
 
   if (error) {
     return (

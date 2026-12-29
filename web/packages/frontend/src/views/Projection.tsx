@@ -42,7 +42,7 @@ const PERCENTILE_LABEL: Record<string, string> = {
 }
 
 export function Projection(
-  { dataDir, portfolio }: { dataDir: string; portfolio: string | null },
+  { dataDir, portfolio, group }: { dataDir: string; portfolio: string | null; group: string | null },
 ) {
   const [rep, setRep] = useState<RiskReport | null>(null)
   const [error, setError] = useState<ApiError | null>(null)
@@ -53,11 +53,11 @@ export function Projection(
   useEffect(() => {
     let live = true
     setRep(null); setError(null)
-    fetchRisk({ dataDir, years, goal, monthly, portfolio })
+    fetchRisk({ dataDir, years, goal, monthly, portfolio, group })
       .then((d) => live && setRep(d))
       .catch((e) => live && setError(e instanceof ApiError ? e : new ApiError(0, String(e))))
     return () => { live = false }
-  }, [dataDir, portfolio, years, goal, monthly])
+  }, [dataDir, portfolio, group, years, goal, monthly])
 
   if (error) {
     return (

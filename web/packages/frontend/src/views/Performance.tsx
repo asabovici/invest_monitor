@@ -25,7 +25,7 @@ const ROWS_SHOWN = 10
 const CHARTED = 8
 
 export function Performance(
-  { dataDir, portfolio }: { dataDir: string; portfolio: string | null },
+  { dataDir, portfolio, group }: { dataDir: string; portfolio: string | null; group: string | null },
 ) {
   const [rep, setRep] = useState<PerformanceReport | null>(null)
   const [error, setError] = useState<ApiError | null>(null)
@@ -35,11 +35,11 @@ export function Performance(
   useEffect(() => {
     let live = true
     setRep(null); setError(null)
-    fetchPerformance(dataDir, portfolio, startFor(months))
+    fetchPerformance(dataDir, portfolio, startFor(months), group)
       .then((d) => live && setRep(d))
       .catch((e) => live && setError(e instanceof ApiError ? e : new ApiError(0, String(e))))
     return () => { live = false }
-  }, [dataDir, portfolio, months])
+  }, [dataDir, portfolio, group, months])
 
   if (error) {
     return (

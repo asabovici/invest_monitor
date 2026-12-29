@@ -126,8 +126,11 @@ export interface PortfolioSummary {
 export const fetchPortfolios = (dataDir?: string) =>
   get<PortfolioSummary[]>('/portfolios', dataDir)
 
-export const fetchDashboard = (dataDir?: string, portfolio?: string | null) =>
-  get<DashboardSnapshot>(`/dashboard${qs({ portfolio })}`, dataDir)
+/** `group` scopes to a portfolio group's members; send it or `portfolio`,
+ *  never both (the API answers 400). The same holds for every screen fetcher. */
+export const fetchDashboard = (
+  dataDir?: string, portfolio?: string | null, group?: string | null,
+) => get<DashboardSnapshot>(`/dashboard${qs({ portfolio, group })}`, dataDir)
 
 export interface Slice { label: string; value: number; weight: number }
 export interface Contributor { ticker: string; name: string; value: number }
@@ -149,8 +152,9 @@ export interface ExposureReport {
   renormalised_funds: string[]
 }
 
-export const fetchExposure = (dataDir?: string, portfolio?: string | null) =>
-  get<ExposureReport>(`/exposure${qs({ portfolio })}`, dataDir)
+export const fetchExposure = (
+  dataDir?: string, portfolio?: string | null, group?: string | null,
+) => get<ExposureReport>(`/exposure${qs({ portfolio, group })}`, dataDir)
 
 export interface RiskMetrics {
   annualised_volatility: number
@@ -197,6 +201,7 @@ export interface RiskReport {
 export const fetchRisk = (params: {
   dataDir?: string; years: number; goal?: number; monthly: number
   portfolio?: string | null
+  group?: string | null
   /** Omit to use the API default (2000). The Risk screen reads only the
    *  measured metrics, so it asks for the minimum rather than paying for
    *  paths it never draws. */
@@ -209,6 +214,7 @@ export const fetchRisk = (params: {
       goal_amount: params.goal || undefined,
       num_simulations: params.simulations,
       portfolio: params.portfolio,
+      group: params.group,
     })}`,
     params.dataDir,
   )
@@ -233,8 +239,9 @@ export interface IncomeReport {
   non_income_tickers: string[]
 }
 
-export const fetchIncome = (dataDir?: string, portfolio?: string | null) =>
-  get<IncomeReport>(`/income${qs({ portfolio })}`, dataDir)
+export const fetchIncome = (
+  dataDir?: string, portfolio?: string | null, group?: string | null,
+) => get<IncomeReport>(`/income${qs({ portfolio, group })}`, dataDir)
 
 export interface TickerSeries {
   ticker: string
@@ -254,7 +261,8 @@ export interface PerformanceReport {
 
 export const fetchPerformance = (
   dataDir?: string, portfolio?: string | null, start?: string | null,
-) => get<PerformanceReport>(`/performance${qs({ portfolio, start })}`, dataDir)
+  group?: string | null,
+) => get<PerformanceReport>(`/performance${qs({ portfolio, start, group })}`, dataDir)
 
 export interface AttributionContributor {
   ticker: string

@@ -115,8 +115,11 @@ one front-end screen and return everything it renders in a single call.
 That is deliberate: composing them client-side meant one price-history
 request per holding — dozens of round trips for a page load.
 
-They compose rather than duplicate. `exposure`, `risk` and `income` all
-call `dashboard.get_snapshot()` for priced holdings, and `income`
+They compose rather than duplicate. `exposure`, `risk`, `income` and
+`performance` all call `dashboard.get_snapshot()` for priced holdings, and
+pass their `portfolio` / `group` scope straight through: `get_snapshot` is
+the one place a group is resolved to its members (`groups.group_members`),
+and it refuses both at once. `income` also
 delegates the rate arithmetic to `reports.income_projection` because the
 unit rules (dollars-per-share-per-payment for equities, annual percent for
 cash-like) are easy to invert without the number looking wrong.

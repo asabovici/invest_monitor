@@ -69,7 +69,10 @@ def _resample(s: pd.Series | None, index: pd.DatetimeIndex, latest: float) -> pd
 
 
 def get_snapshot(
-    data_dir: str, start: str = _DEFAULT_START, portfolio: str | None = None
+    data_dir: str,
+    start: str = _DEFAULT_START,
+    portfolio: str | None = None,
+    group: str | None = None,
 ) -> DashboardSnapshot:
     """Aggregate everything the Dashboard screen renders.
 
@@ -81,11 +84,23 @@ def get_snapshot(
     positions, so a real-but-empty portfolio returns an empty snapshot
     instead of being reported as missing.
 
+    ``group`` scopes to a portfolio group's members instead; a group with no
+    members (or only empty ones) gives an empty snapshot, like an empty
+    portfolio. This is the one place a group is resolved: the other screen
+    services pass ``group`` through to here.
+
     Raises:
-        ValueError: ``portfolio`` names a portfolio that does not exist.
+        ValueError: ``portfolio`` or ``group`` does not exist, or both are given.
     """
+    if portfolio is not None and group is not None:
+        raise ValueError("Give a portfolio or a group, not both.")
     db = _get_db(data_dir)
     positions = pd.read_parquet(os.path.join(data_dir, "positions.parquet"))
+    if group is not None:
+        from src.services.groups import group_members
+
+        members = group_members(data_dir, group)
+        positions = positions[positions["portfolio_name"].isin(members)]
     if portfolio is not None:
         if portfolio not in db.list_portfolios():
             raise ValueError(f"Portfolio {portfolio!r} not found.")

@@ -1,7 +1,7 @@
 # Streamlit to Rayfin app: parity checklist
 
-Rows come from the spec's "Screen inventory to deliver". Status after plan 2b
-(2026-12-28). `plan N` says which later plan owns the work.
+Rows come from the spec's "Screen inventory to deliver". Status after plan 2d
+(2026-12-29). `plan N` says which later plan owns the work.
 
 ## Verified in plan 2 (Trades)
 
@@ -43,7 +43,7 @@ Run against the live dataset in headless Chromium, with the app served by
 | Portfolio yield | 2.67% | 2.67% |
 | Annual income | $40,268.80 | $40,268.76 (4 cents; rounding) |
 
-## Differences found (needs your decision)
+## Differences found (decided: the new service method is the reference)
 
 The numbers below were measured by the whole-branch reviewer, not by me. I had wrongly recorded that
 Streamlit shows VaR only in charts; it also shows volatility and VaR as metric tiles (`src/app.py:2720-2722`),
@@ -57,8 +57,8 @@ and the plan said to stop on a disagreement.
 
 Cause: Streamlit's `ReportingEngine` weights by cost basis and does not filter suspect prices. The service behind
 the new screen (`src/services/risk.py`) weights by market value and masks suspect price points. The new figures
-look more credible (155% volatility is not real), but which method is the reference is your call. SCHAB total
-return was not compared with Streamlit.
+look more credible (155% volatility is not real). **Decided:** `src/services/risk.py`'s method is the reference;
+Streamlit's figures are the outlier. SCHAB total return was not compared with Streamlit.
 
 ## Known issues carried over from the abandoned branch
 
@@ -74,6 +74,21 @@ return was not compared with Streamlit.
 
 - Firefox and Safari: only Chromium was used.
 - Every portfolio: screens were swept for SCHAB and All only.
+
+## Verified in plan 2d (group scope)
+
+Run in headless Chromium against a **scratch copy of the demo dataset** (API started from a temp working
+directory; "Live" was a second scratch copy). `data/` and `data_demo/` were checksummed (name, size, mtime)
+before and after and did not change. 40 checks, all passing:
+
+- A group created and given members on the Groups screen appears under **Groups** in the rail without a reload; a group with no members does not.
+- Scoped to `Taxable & Co 100% #1?` (Demo Brokerage + Demo Cash & CDs): Dashboard, Holdings, Exposure, Risk, Projection, Income and Performance each send `?group=`, get a 200 and show no error card; the chip reads `Group: Taxable & Co 100% #1? (2)`. The Dashboard total equals the two portfolios' totals added; Holdings lists only their accounts.
+- Attribution, Correlation, Stress, Trades and Positions show "Pick a portfolio".
+- A `#risk?group=…` link opens scoped. A hand-edited link with both `portfolio=` and `group=` opens as the portfolio, and the next navigation writes only `portfolio=`.
+- Switching dataset resets a group scope to All. Deleting the scoped group on the Groups screen resets to All and removes it from the rail.
+- No horizontal overflow at 400 px on Dashboard, Holdings and Groups; no page errors.
+
+API side: `?group=` on `/dashboard`, `/exposure`, `/risk`, `/income`, `/performance`; an unknown group is a 404, a group together with a portfolio is a 400, and an empty group is a 200 with zeroes on `/dashboard` and a 400 on the others (as for an empty portfolio).
 
 ## Verified in plan 2c (CSV import, groups)
 
@@ -131,7 +146,7 @@ position to an empty portfolio shows it in the sidebar after a reload.
 | Refresh metrics | 590-611 | none | todo (plan 3; API exists) |
 | Collect prices | 623-637 | none | todo (plan 3; API exists) |
 | Delete portfolio | 639-648 | `views/Portfolios.tsx` | ported, verified (plan 2b); **behaviour change:** it also deletes the portfolio's trades, group memberships, daily metrics and attribution, behind a typed-name confirmation |
-| Group filter and combined view | 661-799 | none | todo (plan 2; needs API) |
+| Group filter and combined view | 661-799 | rail "Scope" → Groups | ported, verified (plan 2d); **behaviour change:** a group is a scope like a portfolio, on every aggregate screen (Dashboard, Holdings, Exposure, Risk, Projection, Income, Performance), not only the dashboard. There is no "combined" toggle: a group scope already adds its members up. Attribution, Correlation, Stress, Trades and Positions show "Pick a portfolio" for a group (they would need the members merged into one portfolio) |
 | Dashboard KPIs and summary | 800-989 | Dashboard | ported, verified (totals) |
 | Aggregate exposure | 819-931 | Exposure | ported; look-through toggle not compared |
 | Risk comparison and drawdown across portfolios | 990-1039 | Risk (single portfolio) | partial: cross-portfolio comparison todo |

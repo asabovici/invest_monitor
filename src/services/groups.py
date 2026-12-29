@@ -44,6 +44,17 @@ def get_group(data_dir: str, name: str) -> GroupDetail:
     )
 
 
+def group_members(data_dir: str, name: str) -> list[str]:
+    """Member portfolio names of a group, for scoping a screen to it.
+
+    Raises ``ValueError`` (404 phrasing) if the group does not exist.
+    """
+    db = _get_db(data_dir)
+    if name not in db.list_groups():
+        raise ValueError(f"Group {name!r} not found.")
+    return list(db.get_group_members(name))
+
+
 # ── Group CRUD ───────────────────────────────────────────────────────────────
 
 

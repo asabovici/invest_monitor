@@ -45,15 +45,24 @@ scoped screen is as linkable as an unscoped one.
 
 ## Scope
 
-The rail's **Scope** group picks one portfolio or All. All is `null`, which
-means the `portfolio` param is omitted and the API serves every account —
-so the unscoped request is byte-identical to the one that existed before
-scoping. Every view takes `portfolio: string | null` and passes it to its
-fetcher; nothing else about a view changes with scope except the three
-places noted below.
+The rail's **Scope** picks one portfolio, one group (listed under
+**Groups**), or All. The route holds `portfolio` and `group`, at most one
+set; All is both `null`, which means neither param is sent and the API
+serves every account — so the unscoped request is byte-identical to the one
+that existed before scoping. The hash carries one of them
+(`#risk?group=Taxable`); a link carrying both is read as the portfolio.
+Every view takes `portfolio` and `group` (`string | null`) and the aggregate
+views pass both to their fetcher. Per-portfolio views (Attribution,
+Correlation, Stress, Trades, Positions) see `portfolio === null` under a
+group and show `NeedsPortfolio`. Under a group, `!portfolio` is true, so the
+by-account breakdowns stay visible, which is what you want for several
+accounts. A dataset switch, or deleting the scoped group on the Groups
+screen (`onChanged` in `Groups.tsx`), resets to All; any group change
+refetches the rail.
 
-Portfolios with no positions are left out of the selector. The live dataset
-has six, and scoping to one shows $0 on the Dashboard and a 400 on the
+Portfolios with no positions are left out of the selector, and so are
+groups with no non-empty member. The live dataset
+has six empty portfolios, and scoping to one shows $0 on the Dashboard and a 400 on the
 other three screens. A direct link to one still resolves — the filter only
 decides what the rail offers.
 

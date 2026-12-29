@@ -168,3 +168,51 @@ class TestPortfolioScoping:
         assert dashboard.get_snapshot(data_dir) == dashboard.get_snapshot(
             data_dir, portfolio=None
         )
+
+
+def _group(data_dir, name, members):
+    from src.services import groups
+
+    groups.create_group(data_dir, name)
+    groups.set_group_members(data_dir, name, members)
+
+
+class TestGroupScoping:
+    """A group narrows the snapshot to its members' holdings."""
+
+    def test_group_snapshot_holds_only_members(self, data_dir):
+        _group(data_dir, "Taxable", ["Demo Brokerage", "Demo Cash & CDs"])
+        snap = dashboard.get_snapshot(data_dir, group="Taxable")
+        assert {h.account for h in snap.holdings} == {"Demo Brokerage", "Demo Cash & CDs"}
+
+    def test_group_equals_sum_of_its_members(self, data_dir):
+        _group(data_dir, "Taxable", ["Demo Brokerage", "Demo Cash & CDs"])
+        g = dashboard.get_snapshot(data_dir, group="Taxable")
+        parts = [
+            dashboard.get_snapshot(data_dir, portfolio=p)
+            for p in ("Demo Brokerage", "Demo Cash & CDs")
+        ]
+        assert g.market_value == pytest.approx(sum(p.market_value for p in parts), abs=0.01)
+        assert g.series.dates == dashboard.get_snapshot(data_dir).series.dates
+
+    def test_empty_group_is_an_empty_snapshot(self, data_dir):
+        _group(data_dir, "Empty", [])
+        snap = dashboard.get_snapshot(data_dir, group="Empty")
+        assert snap.holdings == [] and snap.market_value == 0
+
+    def test_deleted_member_drops_out(self, data_dir):
+        from src.services import portfolios
+
+        _group(data_dir, "Taxable", ["Demo Brokerage", "Demo Cash & CDs"])
+        portfolios.delete_portfolio(data_dir, "Demo Cash & CDs")
+        snap = dashboard.get_snapshot(data_dir, group="Taxable")
+        assert {h.account for h in snap.holdings} == {"Demo Brokerage"}
+
+    def test_unknown_group_is_not_found(self, data_dir):
+        with pytest.raises(ValueError, match="Group 'Nope' not found"):
+            dashboard.get_snapshot(data_dir, group="Nope")
+
+    def test_portfolio_and_group_together_is_refused(self, data_dir):
+        _group(data_dir, "Taxable", ["Demo Brokerage"])
+        with pytest.raises(ValueError, match="not both"):
+            dashboard.get_snapshot(data_dir, portfolio="Demo Brokerage", group="Taxable")

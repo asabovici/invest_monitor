@@ -55,7 +55,7 @@ function GroupList({ holdings, showAccount }: { holdings: Holding[]; showAccount
 }
 
 export function Holdings(
-  { dataDir, portfolio }: { dataDir: string; portfolio: string | null },
+  { dataDir, portfolio, group: groupScope }: { dataDir: string; portfolio: string | null; group: string | null },
 ) {
   const [snap, setSnap] = useState<DashboardSnapshot | null>(null)
   const [error, setError] = useState<ApiError | null>(null)
@@ -65,11 +65,11 @@ export function Holdings(
   useEffect(() => {
     let live = true
     setSnap(null); setError(null)
-    fetchDashboard(dataDir, portfolio)
+    fetchDashboard(dataDir, portfolio, groupScope)
       .then((d) => live && setSnap(d))
       .catch((e) => live && setError(e instanceof ApiError ? e : new ApiError(0, String(e))))
     return () => { live = false }
-  }, [dataDir, portfolio])
+  }, [dataDir, portfolio, groupScope])
 
   // Under a scope every holding shares an account, so that grouping would
   // produce a single group wrapping the whole list. Fall back to asset

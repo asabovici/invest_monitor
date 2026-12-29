@@ -46,11 +46,15 @@ def _bucket(rows: list[IncomeHolding], key) -> list[IncomeBucket]:
     return sorted(out, key=lambda b: -b.annual_income)
 
 
-def get_income(data_dir: str, portfolio: str | None = None) -> IncomeReport:
+def get_income(
+    data_dir: str, portfolio: str | None = None, group: str | None = None
+) -> IncomeReport:
     """Projected income across every account, or one when scoped.
 
     ``portfolio`` scopes the report to one account; ``None`` spans every
     portfolio.
+
+    ``group`` scopes to a portfolio group's members (see ``get_snapshot``).
 
     Raises:
         ValueError: no priced holdings, or an unknown ``portfolio``.
@@ -58,7 +62,7 @@ def get_income(data_dir: str, portfolio: str | None = None) -> IncomeReport:
     from src.services.dashboard import get_snapshot
     from src.services.reports import income_projection
 
-    snap = get_snapshot(data_dir, portfolio=portfolio)
+    snap = get_snapshot(data_dir, portfolio=portfolio, group=group)
     if not snap.holdings:
         raise ValueError("No priced holdings — nothing to project.")
 
@@ -70,7 +74,8 @@ def get_income(data_dir: str, portfolio: str | None = None) -> IncomeReport:
     # The per-portfolio service owns the rate arithmetic; key its rows by
     # ticker so they can be matched back to the priced holdings.
     projected: dict[tuple[str, str], float] = {}
-    accounts = [portfolio] if portfolio is not None else db.list_portfolios()
+    # The accounts in the scoped snapshot, so a group projects only its members.
+    accounts = sorted({h.account for h in snap.holdings})
     for account in accounts:
         try:
             report = income_projection(data_dir, account, latest_prices=latest)

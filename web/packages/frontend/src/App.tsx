@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
-import { fetchPortfolios } from './api'
+import { fetchGroups, fetchPortfolios, type GroupInfo } from './api'
 import { Attribution } from './views/Attribution'
 import { Correlation } from './views/Correlation'
 import { Dashboard } from './views/Dashboard'
@@ -25,23 +25,31 @@ const VIEWS: View[] = [
   'correlation', 'stress', 'projection', 'income', 'trades', 'positions', 'securities', 'portfolios', 'groups',
 ]
 
-/** `null` means every portfolio — the default, and what the API serves when
- *  the `portfolio` param is absent. */
-interface Route { view: View; portfolio: string | null }
+/** The scope is one portfolio, one group, or neither (every portfolio — the
+ *  default, and what the API serves when both params are absent). At most one
+ *  of `portfolio` and `group` is set; the API refuses both. */
+interface Route { view: View; portfolio: string | null; group: string | null }
+
+const ALL = { portfolio: null, group: null }
 
 const routeFromHash = (): Route => {
   const raw = window.location.hash.replace(/^#\/?/, '')
   const cut = raw.indexOf('?')
   const head = cut === -1 ? raw : raw.slice(0, cut)
   const params = new URLSearchParams(cut === -1 ? '' : raw.slice(cut + 1))
+  const portfolio = params.get('portfolio') || null
   return {
     view: (VIEWS as string[]).includes(head) ? (head as View) : 'dashboard',
-    portfolio: params.get('portfolio') || null,
+    portfolio,
+    // A hand-edited link carrying both is read as the portfolio scope.
+    group: portfolio ? null : params.get('group') || null,
   }
 }
 
-const hashFor = ({ view, portfolio }: Route): string =>
-  portfolio ? `${view}?${new URLSearchParams({ portfolio })}` : view
+const hashFor = ({ view, portfolio, group }: Route): string =>
+  portfolio ? `${view}?${new URLSearchParams({ portfolio })}`
+    : group ? `${view}?${new URLSearchParams({ group })}`
+    : view
 
 /** Keeps view *and* scope in the URL hash, so a scoped screen is as
  *  deep-linkable as an unscoped one and Back steps through both. */
@@ -137,6 +145,11 @@ const AllIcon = (
     <circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3a14 14 0 010 18M12 3a14 14 0 000 18" />
   </svg>
 )
+const GroupIcon = (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+    <path d="M3 9h12v10H3z" /><path d="M7 9V5h14v10h-6" />
+  </svg>
+)
 const OneIcon = (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
     <path d="M3 7h18v12H3z" /><path d="M8 7V5h8v2" />
@@ -147,6 +160,7 @@ export default function App() {
   const [route, go] = useHashRoute()
   const [dataDir, setDataDir] = useState('data')
   const [names, setNames] = useState<string[]>([])
+  const [groups, setGroups] = useState<GroupInfo[]>([])
   // Bumped after a portfolio is created or deleted so the rail list is fetched again.
   const [railTick, setRailTick] = useState(0)
 
@@ -163,14 +177,21 @@ export default function App() {
       .then((ps) => live && setNames(
         ps.filter((p) => p.position_count > 0).map((p) => p.name)))
       .catch(() => live && setNames([]))
+    fetchGroups(dataDir)
+      .then((gs) => live && setGroups(gs))
+      .catch(() => live && setGroups([]))
     return () => { live = false }
   }, [dataDir, railTick])
+
+  // A group is offered only if it has a non-empty member, for the same reason
+  // empty portfolios are left out: it would show $0 and a 400 elsewhere.
+  const railGroups = groups.filter((g) => g.members.some((m) => names.includes(m)))
 
   // A scope from one dataset rarely names a portfolio in the other, and a
   // stale name is a 404 on every screen. Switching datasets resets to All.
   const switchDataset = (dir: string) => {
     setDataDir(dir)
-    if (route.portfolio) go({ view: route.view, portfolio: null })
+    if (route.portfolio || route.group) go({ view: route.view, ...ALL })
   }
 
   // After a create or delete on the Portfolios screen: refetch the rail, and if
@@ -182,11 +203,24 @@ export default function App() {
     // you moved to another screen during the delete, reset only the scope and
     // stay where you are.
     const now = routeFromHash()
-    if (deleted && deleted === now.portfolio) go({ view: now.view, portfolio: null })
+    if (deleted && deleted === now.portfolio) go({ view: now.view, ...ALL })
+  }
+
+  // After any change on the Groups screen: refetch the rail (membership decides
+  // which groups it offers), and leave a deleted group's scope for All.
+  const groupsChanged = (deleted?: string) => {
+    setRailTick((t) => t + 1)
+    const now = routeFromHash()
+    if (deleted && deleted === now.group) go({ view: now.view, ...ALL })
   }
 
   const scope = route.portfolio
-  const props = { dataDir, portfolio: scope }
+  const group = route.group
+  const props = { dataDir, portfolio: scope, group }
+  const groupInfo = group ? groups.find((g) => g.name === group) : undefined
+  const chip = scope ?? (group
+    ? `Group: ${group}${groupInfo ? ` (${groupInfo.member_count})` : ''}`
+    : 'All portfolios')
 
   return (
     <div className="shell">
@@ -194,21 +228,30 @@ export default function App() {
         <div className="brand"><b>Invest</b><span>Monitor</span></div>
         <nav className="nav" aria-label="Main">
           {NAV.map((n) => (
-            <button key={n.id} onClick={() => go({ view: n.id, portfolio: scope })}
+            <button key={n.id} onClick={() => go({ view: n.id, portfolio: scope, group })}
                     aria-current={route.view === n.id ? 'page' : undefined}>
               {n.icon}{n.label}
             </button>
           ))}
 
           <div className="navlabel">Scope</div>
-          <button onClick={() => go({ view: route.view, portfolio: null })}
-                  aria-current={scope === null ? 'page' : undefined}>
+          <button onClick={() => go({ view: route.view, ...ALL })}
+                  aria-current={scope === null && group === null ? 'page' : undefined}>
             {AllIcon}All portfolios
           </button>
           {names.map((name) => (
-            <button key={name} onClick={() => go({ view: route.view, portfolio: name })}
+            <button key={name} onClick={() => go({ view: route.view, portfolio: name, group: null })}
                     aria-current={scope === name ? 'page' : undefined}>
               {OneIcon}{name}
+            </button>
+          ))}
+
+          {railGroups.length > 0 && <div className="navlabel">Groups</div>}
+          {railGroups.map((g) => (
+            <button key={`g:${g.name}`}
+                    onClick={() => go({ view: route.view, portfolio: null, group: g.name })}
+                    aria-current={group === g.name ? 'page' : undefined}>
+              {GroupIcon}{g.name}
             </button>
           ))}
 
@@ -232,7 +275,7 @@ export default function App() {
           {/* The scope is named in the header because every number below it
               changes meaning with it — a scoped screen must never be
               mistakeable for the whole portfolio. */}
-          <span className="scopechip">{scope ?? 'All portfolios'}</span>
+          <span className="scopechip">{chip}</span>
           <div className="spacer" />
           <span className="sub num">{dataDir === 'data' ? 'Live dataset' : 'Demo dataset'}</span>
         </div>
@@ -265,7 +308,7 @@ export default function App() {
         ) : route.view === 'portfolios' ? (
           <Portfolios key={dataDir} dataDir={dataDir} onChanged={portfoliosChanged} />
         ) : route.view === 'groups' ? (
-          <Groups key={dataDir} dataDir={dataDir} />
+          <Groups key={dataDir} dataDir={dataDir} onChanged={groupsChanged} />
         ) : (
           <Income {...props} />
         )}
