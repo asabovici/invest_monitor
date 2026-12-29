@@ -20,7 +20,11 @@ const asError = (e: unknown) => (e instanceof ApiError ? e : new ApiError(0, Str
 const byName = (a: GroupInfo, b: GroupInfo) => a.name.localeCompare(b.name)
 const sameSet = (a: string[], b: Set<string>) => a.length === b.size && a.every((x) => b.has(x))
 
-export function Groups({ dataDir }: { dataDir: string }) {
+/** `onChanged` tells the app a group was created, saved or deleted (with its
+ *  name when deleted), so the rail's group list can be refetched. */
+export function Groups(
+  { dataDir, onChanged }: { dataDir: string; onChanged: (deleted?: string) => void },
+) {
   const [groups, setGroups] = useState<GroupInfo[] | null>(null)
   const [portfolios, setPortfolios] = useState<string[]>([])
   const [loadError, setLoadError] = useState<ApiError | null>(null)
@@ -72,7 +76,7 @@ export function Groups({ dataDir }: { dataDir: string }) {
     }
     setFormError(null); setCreated(null); setCreating(true)
     saveGroup(clean, description.trim(), dataDir)
-      .then((g) => { upsert(g); setCreated(g.name); setName(''); setDescription('') })
+      .then((g) => { upsert(g); setCreated(g.name); setName(''); setDescription(''); onChanged() })
       .catch((err) => setFormError(asError(err).message))
       .finally(() => setCreating(false))
   }
@@ -121,8 +125,11 @@ export function Groups({ dataDir }: { dataDir: string }) {
 
       {groups !== null && groups.map((g) => (
         <GroupCard key={g.name} group={g} portfolios={portfolios} dataDir={dataDir}
-                   onSaved={upsert}
-                   onDeleted={() => setGroups((l) => (l ?? []).filter((x) => x.name !== g.name))} />
+                   onSaved={(saved) => { upsert(saved); onChanged() }}
+                   onDeleted={() => {
+                     setGroups((l) => (l ?? []).filter((x) => x.name !== g.name))
+                     onChanged(g.name)
+                   }} />
       ))}
     </div>
   )

@@ -7,7 +7,7 @@ import { StackedBars } from '../components/StackedBars'
 import { ValueChart } from '../components/ValueChart'
 
 export function Dashboard(
-  { dataDir, portfolio }: { dataDir: string; portfolio: string | null },
+  { dataDir, portfolio, group }: { dataDir: string; portfolio: string | null; group: string | null },
 ) {
   const [snap, setSnap] = useState<DashboardSnapshot | null>(null)
   const [error, setError] = useState<ApiError | null>(null)
@@ -16,11 +16,11 @@ export function Dashboard(
     let live = true
     setSnap(null)
     setError(null)
-    fetchDashboard(dataDir, portfolio)
+    fetchDashboard(dataDir, portfolio, group)
       .then((d) => live && setSnap(d))
       .catch((e) => live && setError(e instanceof ApiError ? e : new ApiError(0, String(e))))
     return () => { live = false }
-  }, [dataDir, portfolio])
+  }, [dataDir, portfolio, group])
 
   if (error) {
     return (

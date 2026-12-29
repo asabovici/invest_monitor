@@ -20,7 +20,7 @@ function Metric(
 }
 
 export function Risk(
-  { dataDir, portfolio }: { dataDir: string; portfolio: string | null },
+  { dataDir, portfolio, group }: { dataDir: string; portfolio: string | null; group: string | null },
 ) {
   const [rep, setRep] = useState<RiskReport | null>(null)
   const [error, setError] = useState<ApiError | null>(null)
@@ -28,11 +28,11 @@ export function Risk(
   useEffect(() => {
     let live = true
     setRep(null); setError(null)
-    fetchRisk({ dataDir, years: 1, monthly: 0, portfolio, simulations: MIN_SIMS })
+    fetchRisk({ dataDir, years: 1, monthly: 0, portfolio, group, simulations: MIN_SIMS })
       .then((d) => live && setRep(d))
       .catch((e) => live && setError(e instanceof ApiError ? e : new ApiError(0, String(e))))
     return () => { live = false }
-  }, [dataDir, portfolio])
+  }, [dataDir, portfolio, group])
 
   if (error) {
     return (
