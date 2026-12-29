@@ -75,6 +75,21 @@ return was not compared with Streamlit.
 - Firefox and Safari: only Chromium was used.
 - Every portfolio: screens were swept for SCHAB and All only.
 
+## Verified in plan 2c (CSV import, groups)
+
+Run in headless Chromium against a **scratch copy of the demo dataset** (API started from a temp working
+directory). `data/` and `data_demo/` were checksummed (name, size, mtime) before and after and did not change.
+27 checks, all passing:
+
+- Import: the name defaults to the file's; a double-click on Import sends one request; the portfolio is listed and appears in the sidebar; `0700` keeps its leading zero; a CostBasis total becomes a per-share cost.
+- A bad file shows rows 3 and 4 and writes nothing (portfolio and security-master counts unchanged).
+- An existing name opens the replace dialog with the stored count; Cancel changes nothing; Replace applies. A case look-alike shows the server's message with the stored spelling and no dialog. `a/b` is caught before any request.
+- Groups: create `Taxable & Co 100% #1?` and see it in the API; tick members and save; edit the description and save (members kept); Save is disabled when nothing changed; clear the members. `..` is refused with no request; an already-listed name points to its card and leaves the description alone; a look-alike gets the server's 409.
+- Deleting a portfolio removes it from its group. Delete group needs a second click, sends one request, and leaves the portfolios alone.
+- No horizontal overflow at 400 px on Portfolios and Groups; no page errors.
+
+Not changed: the dashboard's group filter and combined view (still todo, needs an API that takes a group).
+
 ## Verified in plan 2b (positions, security master, portfolios)
 
 Run in headless Chromium against a **scratch copy of the demo dataset** (the API
@@ -110,9 +125,9 @@ position to an empty portfolio shows it in the sidebar after a reload.
 |---|---|---|---|
 | Dataset switch (live/demo) | app.py:441-471 | rail "Dataset" | ported, verified (seed/reset: todo, plan 2) |
 | Open saved portfolio | 480-487 | rail "Scope" | ported, verified |
-| Import portfolio from CSV | 489-499 | none | todo (plan 2; API exists) |
+| Import portfolio from CSV | 489-499 | `views/Portfolios.tsx` | ported, verified (plan 2c); **behaviour changes:** the whole file is validated first (row-numbered 400, nothing written), a repeated ticker, zero or negative quantity, a negative cost and a header-only file are refused, a blank Sector or Currency keeps the stored value, and the app asks before replacing an existing portfolio (the CLI and Streamlit still replace without asking) |
 | New empty portfolio | 501-520 | `views/Portfolios.tsx` | ported, verified (plan 2b); a name with `/` or `\`, or `.`/`..`, or over 64 characters, is refused |
-| Groups: create, members, delete | 522-588 | none | todo (plan 2; API exists) |
+| Groups: create, members, delete | 522-588 | `views/Groups.tsx` | ported, verified (plan 2c); group names now follow the portfolio-name rules, and a case look-alike is refused |
 | Refresh metrics | 590-611 | none | todo (plan 3; API exists) |
 | Collect prices | 623-637 | none | todo (plan 3; API exists) |
 | Delete portfolio | 639-648 | `views/Portfolios.tsx` | ported, verified (plan 2b); **behaviour change:** it also deletes the portfolio's trades, group memberships, daily metrics and attribution, behind a typed-name confirmation |

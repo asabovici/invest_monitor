@@ -203,3 +203,36 @@ def test_a_name_differing_only_by_case_is_a_409_naming_the_stored_spelling(clien
     r = client.post("/portfolios/load-csv", json={"name": "TECH", "csv_text": csv}, headers=headers)
     assert r.status_code == 409, r.text
     assert [p["name"] for p in client.get("/portfolios", headers=headers).json()] == ["Tech"]
+
+
+_CSV_HEAD = "Ticker,Name,Type,Quantity,CostBasis,Currency,Sector"
+
+
+def test_load_csv_with_a_bad_row_is_a_400_naming_the_row(client: TestClient, headers) -> None:
+    csv = _CSV_HEAD + "\nAAPL,Apple,Stock,1,10,USD,Tech\nZZZ,Zed,Gadget,1,10,USD,Tech\n"
+    r = client.post("/portfolios/load-csv", json={"name": "P", "csv_text": csv}, headers=headers)
+    assert r.status_code == 400
+    assert "row 3" in r.json()["detail"]
+    assert client.get("/portfolios", headers=headers).json() == []
+    assert client.get("/assets", headers=headers).json()["assets"] == []
+
+
+def test_load_csv_missing_a_column_is_a_400_not_a_500(client: TestClient, headers) -> None:
+    r = client.post("/portfolios/load-csv",
+                    json={"name": "P", "csv_text": "Ticker,Name\nAAPL,Apple\n"}, headers=headers)
+    assert r.status_code == 400
+    assert "Type" in r.json()["detail"]
+
+
+def test_load_csv_replace_existing_false_is_a_409_and_changes_nothing(client: TestClient, headers) -> None:
+    csv = _CSV_HEAD + "\nAAPL,Apple,Stock,1,10,USD,Tech\n"
+    assert client.post("/portfolios/load-csv", json={"name": "P", "csv_text": csv}, headers=headers).status_code == 201
+    other = _CSV_HEAD + "\nVTI,Vanguard,ETF,1,10,USD,Blend\n"
+    r = client.post("/portfolios/load-csv",
+                    json={"name": "P", "csv_text": other, "replace_existing": False}, headers=headers)
+    assert r.status_code == 409
+    assert [p["ticker"] for p in client.get("/portfolios/P", headers=headers).json()["positions"]] == ["AAPL"]
+    # without the flag it still replaces
+    r = client.post("/portfolios/load-csv", json={"name": "P", "csv_text": other}, headers=headers)
+    assert r.status_code == 201
+    assert [p["ticker"] for p in r.json()["positions"]] == ["VTI"]

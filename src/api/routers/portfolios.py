@@ -77,11 +77,16 @@ def load_portfolio_from_csv(
 ) -> PortfolioDetail:
     """Upsert a portfolio from CSV text. Replaces positions if the portfolio exists.
 
+    The whole CSV is validated first (400 with row numbers, nothing written).
+    Send ``replace_existing: false`` to get a 409 instead of a replacement.
+
     Request body is capped at the server-wide limit configured in
     ``src.api.middleware`` (default 10 MB) to keep oversized uploads from
     pinning a worker.
     """
-    return portfolios_service.load_portfolio_from_csv(data_dir, body.name, body.csv_text)
+    return portfolios_service.load_portfolio_from_csv(
+        data_dir, body.name, body.csv_text, replace_existing=body.replace_existing,
+    )
 
 
 @router.put("/{name}/positions", response_model=PortfolioDetail)

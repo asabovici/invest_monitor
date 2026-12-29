@@ -178,6 +178,23 @@ back-dated trade in that ticker is refused ("outside the ledger"). `PATCH`
 takes only the fields that change and refuses a quantity of zero (delete the
 position instead). They return the updated `PortfolioDetail`.
 
+### `POST /portfolios/load-csv` checks the whole file first
+
+The CSV is parsed and validated before anything is written (`_parse_csv` in
+`src/services/portfolios.py`), and the ingester builds every asset and position
+before it saves any. A problem is a 400 that names file rows (header = row 1) and
+lists the first five, so a bad `Type` on row 5 no longer leaves rows 1-4 in the
+security master. Refused: a missing required column (`Ticker, Name, Type,
+Quantity, CostBasis`), no data rows, an empty ticker or name, a bad ticker or
+`Type`, a quantity that is not a number above 0 or a cost below 0 (so no short
+positions), a ticker listed twice, and constituent lists of different length or
+with non-numeric weights. `1,000` is not a number. Tickers are read as text, so
+`0700` stays `0700`. A blank or absent `Sector` or `Currency` keeps the stored
+value (`USD` and an empty sector for a new asset). `replace_existing` (default
+`true`) set to `false` answers 409 for an exact existing name and writes nothing;
+the Rayfin app uses it to ask before replacing. A replace never touches the
+trade history or group memberships.
+
 ### Names and tickers are path segments
 
 A portfolio name and a ticker both appear in URL paths (`/portfolios/{name}`,
@@ -190,11 +207,15 @@ also a file name under `prices/`. So both are validated where they enter:
   is written).
 - A portfolio name is stripped, NFC-normalised, non-empty, at most 64
   characters, without `/`, `\`, control, invisible or text-direction
-  characters, and not `.` or `..` (`_clean_name` in
-  `src/services/portfolios.py`). It is also unique ignoring case
+  characters, and not `.` or `..` (`clean_name` in
+  `src/services/names.py`). It is also unique ignoring case
   (`_refuse_lookalike`): `tech` clashes with `Tech` on create and on CSV import
   (409), while the exact stored spelling still replaces. Reads and deletes stay
   exact-match.
+- A group name follows the same rules and the same case look-alike 409
+  (`src/services/names.py`, shared with portfolios); re-creating the exact name
+  still just updates the description. Repeated members in a membership list are
+  stored once.
 
 The dots rule matters because a browser resolves `.` and `..` in a URL before
 sending it: `DELETE /portfolios/P/positions/..` reaches the server as

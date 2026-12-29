@@ -112,3 +112,25 @@ def test_portfolio_groups_unknown_group_400(client: TestClient, seeded) -> None:
 def test_portfolio_groups_unknown_portfolio_404(client: TestClient, headers) -> None:
     r = client.get("/portfolios/Ghost/groups", headers=headers)
     assert r.status_code == 404
+
+
+def test_create_group_with_a_url_breaking_name_is_a_400(client: TestClient, headers) -> None:
+    for bad in ("..", "a/b"):
+        r = client.post("/groups", json={"name": bad}, headers=headers)
+        assert r.status_code == 400, bad
+    assert client.get("/groups", headers=headers).json() == []
+
+
+def test_create_group_look_alike_is_a_409(client: TestClient, headers) -> None:
+    assert client.post("/groups", json={"name": "Tax-Free"}, headers=headers).status_code == 201
+    r = client.post("/groups", json={"name": "TAX-FREE"}, headers=headers)
+    assert r.status_code == 409
+    assert "'Tax-Free'" in r.json()["detail"]
+
+
+def test_a_group_name_with_awkward_characters_round_trips(client: TestClient, headers) -> None:
+    from urllib.parse import quote
+    name = "Tax & Free 100% #1?"
+    assert client.post("/groups", json={"name": name}, headers=headers).status_code == 201
+    assert client.get(f"/groups/{quote(name, safe='')}", headers=headers).json()["name"] == name
+    assert client.delete(f"/groups/{quote(name, safe='')}", headers=headers).status_code == 204

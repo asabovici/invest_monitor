@@ -124,3 +124,45 @@ def test_get_groups_for_unknown_portfolio_raises(data_dir: str) -> None:
 def test_set_groups_for_portfolio_rejects_unknown_group(data_dir: str) -> None:
     with pytest.raises(ValueError, match="Unknown groups"):
         set_groups_for_portfolio(data_dir, "P1", ["Imaginary"])
+
+
+# ── names: the same rules as portfolio names (plan 2c) ───────────────────────
+
+
+@pytest.mark.parametrize("bad", ["..", ".", "a/b", "a\\b", "x" * 65, "a\x00b", "a\u202eb"])
+def test_create_group_refuses_names_that_break_urls(data_dir: str, bad: str) -> None:
+    with pytest.raises(ValueError, match="Group name"):
+        create_group(data_dir, bad)
+    assert list_groups(data_dir) == []
+
+
+def test_create_group_accepts_awkward_but_safe_names(data_dir: str) -> None:
+    for name in ("Tax & Free 100% #1?", "Retirement 2040", "x" * 64):
+        assert create_group(data_dir, name).name == name
+
+
+def test_create_group_refuses_a_look_alike_but_the_exact_name_still_updates(data_dir: str) -> None:
+    create_group(data_dir, "Tax-Free", description="v1")
+    add_to_group(data_dir, "Tax-Free", "P1")
+    with pytest.raises(ValueError, match="already exists") as exc:
+        create_group(data_dir, "tax-free")
+    assert "'Tax-Free'" in str(exc.value)
+    assert [g.name for g in list_groups(data_dir)] == ["Tax-Free"]
+    detail = create_group(data_dir, "Tax-Free", description="v2")
+    assert (detail.description, detail.members) == ("v2", ["P1"])
+
+
+def test_group_name_is_stripped(data_dir: str) -> None:
+    assert create_group(data_dir, "  Padded  ").name == "Padded"
+
+
+def test_set_group_members_stores_a_repeated_portfolio_once(data_dir: str) -> None:
+    create_group(data_dir, "G")
+    assert set_group_members(data_dir, "G", ["P1", "P1", "P2"]).members == ["P1", "P2"]
+
+
+def test_set_groups_for_portfolio_stores_a_repeated_group_once(data_dir: str) -> None:
+    create_group(data_dir, "A")
+    set_groups_for_portfolio(data_dir, "P1", ["A", "A"])
+    assert get_groups_for_portfolio(data_dir, "P1") == ["A"]
+    assert get_group(data_dir, "A").member_count == 1
