@@ -285,7 +285,7 @@ export const fetchAttribution = async (portfolio: string, dataDir?: string, topN
  *  DELETE. A 204, or any empty body, resolves to `undefined` rather than
  *  failing in `res.json()`. */
 async function send<T>(
-  method: 'POST' | 'PATCH' | 'DELETE', path: string, body: unknown, dataDir?: string,
+  method: 'POST' | 'PUT' | 'PATCH' | 'DELETE', path: string, body: unknown, dataDir?: string,
 ): Promise<T> {
   let res: Response
   try {
@@ -307,6 +307,10 @@ async function send<T>(
 
 function post<T>(path: string, body: unknown, dataDir?: string): Promise<T> {
   return send<T>('POST', path, body, dataDir)
+}
+
+function put<T>(path: string, body: unknown, dataDir?: string): Promise<T> {
+  return send<T>('PUT', path, body, dataDir)
 }
 
 function patch<T>(path: string, body: unknown, dataDir?: string): Promise<T> {
@@ -483,3 +487,46 @@ export const createAsset = (body: CreateAssetBody, dataDir?: string) =>
 
 export const updateAsset = async (ticker: string, body: UpdateAssetBody, dataDir?: string) =>
   patch<AssetRow>(`/assets/${seg(ticker)}`, body, dataDir)
+
+// ── CSV import and groups ───────────────────────────────────────────────────
+
+/** The columns the importer needs. `CostBasis` is the TOTAL paid for the
+ *  position, not per share (the API divides by quantity). */
+export const CSV_COLUMNS = {
+  required: ['Ticker', 'Name', 'Type', 'Quantity', 'CostBasis'],
+  optional: ['Currency', 'Sector', 'ConstituentTickers', 'ConstituentWeights'],
+} as const
+
+/** Imports a portfolio from CSV text. With `replaceExisting: false` an
+ *  existing name is a 409 and nothing is written; `true` replaces its
+ *  positions (its trades are kept). The whole file is validated first, so a
+ *  400 means nothing was written. */
+export const importPortfolioCsv = (
+  name: string, csvText: string, replaceExisting: boolean, dataDir?: string,
+) =>
+  post<PortfolioDetail>(
+    '/portfolios/load-csv',
+    { name, csv_text: csvText, replace_existing: replaceExisting },
+    dataDir,
+  )
+
+export interface GroupInfo {
+  name: string
+  description: string
+  member_count: number
+  members: string[]
+}
+
+export const fetchGroups = (dataDir?: string) => get<GroupInfo[]>('/groups', dataDir)
+
+/** Create a group, or update the description of the exact name (the server
+ *  answers 409 for a name that differs only by case). */
+export const saveGroup = (name: string, description: string, dataDir?: string) =>
+  post<GroupInfo>('/groups', { name, description }, dataDir)
+
+export const setGroupMembers = async (name: string, portfolios: string[], dataDir?: string) =>
+  put<GroupInfo>(`/groups/${seg(name)}/members`, { portfolios }, dataDir)
+
+/** Portfolios are not touched, only the group and its memberships. */
+export const deleteGroup = async (name: string, dataDir?: string) =>
+  del<void>(`/groups/${seg(name)}`, dataDir)

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import {
-  ApiError, createPortfolio, deletePortfolio, fetchPortfolios,
+  ApiError, createPortfolio, CSV_COLUMNS, deletePortfolio, fetchPortfolios, importPortfolioCsv,
   type PortfolioSummary,
 } from '../api'
 
@@ -36,6 +36,17 @@ export function Portfolios(
   const [creating, setCreating] = useState(false)
   const [formError, setFormError] = useState<string | null>(null)
   const [created, setCreated] = useState<string | null>(null)
+
+  // CSV import. `csvText` is read when the file is picked; `fileKey` remounts the
+  // file input so the same file can be picked again after a refusal.
+  const [csvText, setCsvText] = useState<string | null>(null)
+  const [csvFile, setCsvFile] = useState<string | null>(null)
+  const [fileKey, setFileKey] = useState(0)
+  const [importName, setImportName] = useState('')
+  const [importing, setImporting] = useState(false)
+  const [importError, setImportError] = useState<string | null>(null)
+  const [imported, setImported] = useState<{ name: string; count: number } | null>(null)
+  const [replacing, setReplacing] = useState<PortfolioSummary | null>(null)
 
   const [confirming, setConfirming] = useState<PortfolioSummary | null>(null)
   const [typed, setTyped] = useState('')
@@ -84,6 +95,52 @@ export function Portfolios(
       .finally(() => setCreating(false))
   }
 
+  const pickFile = (file: File | undefined) => {
+    setImportError(null); setImported(null); setReplacing(null)
+    if (!file) { setCsvText(null); setCsvFile(null); return }
+    file.text()
+      .then((text) => {
+        setCsvText(text); setCsvFile(file.name)
+        // Default the name to the file's, without its extension; never overwrite a typed name.
+        setImportName((n) => n.trim() ? n : file.name.replace(/\.[^.]*$/, ''))
+      })
+      .catch(() => setImportError('That file could not be read.'))
+  }
+
+  /** The first attempt never replaces: an existing name is a 409, and only then does the
+   *  confirmation (with the stored position count) appear. */
+  const runImport = (replace: boolean) => {
+    if (csvText === null) return
+    const problem = nameProblem(importName)
+    if (problem) { setImportError(problem); return }
+    const clean = importName.trim()
+    setImportError(null); setImported(null); setImporting(true)
+    importPortfolioCsv(clean, csvText, replace, dataDir)
+      .then((d) => {
+        const row = { name: d.name, position_count: d.positions.length, total_cost: d.total_cost }
+        setList((l) => [row, ...(l ?? []).filter((x) => x.name !== d.name)])
+        setImported({ name: d.name, count: d.positions.length })
+        setReplacing(null); setCsvText(null); setCsvFile(null); setImportName('')
+        setFileKey((k) => k + 1)
+        onChanged()
+      })
+      .catch(async (err) => {
+        const e = asError(err)
+        if (e.status === 409 && !replace) {
+          // Look at what is stored before asking: a 409 can also be a look-alike name.
+          try {
+            const fresh = await fetchPortfolios(dataDir)
+            setList(fresh)
+            const existing = fresh.find((x) => x.name === clean)
+            if (existing) { setReplacing(existing); return }
+          } catch { /* fall through to the server's message */ }
+        }
+        setReplacing(null)
+        setImportError(e.message)
+      })
+      .finally(() => setImporting(false))
+  }
+
   const remove = (p: PortfolioSummary) => {
     setDeleteError(null); setDeleting(true)
     deletePortfolio(p.name, dataDir)
@@ -122,6 +179,66 @@ export function Portfolios(
             </p>
           )}
         </form>
+      </section>
+
+      <section className="card pad">
+        <h2 className="h2">Import from CSV</h2>
+        <div className="controls">
+          <div className="field">
+            <label htmlFor="pf-csv">CSV file</label>
+            <input id="pf-csv" key={fileKey} type="file" accept=".csv,text/csv"
+                   disabled={importing} style={{ width: 260 }}
+                   onChange={(e) => pickFile(e.target.files?.[0])} />
+          </div>
+          <div className="field">
+            <label htmlFor="pf-import-name">Portfolio name</label>
+            <input id="pf-import-name" type="text" value={importName} autoComplete="off"
+                   maxLength={80} disabled={importing}
+                   onChange={(e) => { setImportName(e.target.value); setReplacing(null) }} />
+          </div>
+          <button type="button" className="seg" aria-pressed="true" style={{ alignSelf: 'flex-end' }}
+                  disabled={importing || csvText === null || list === null}
+                  onClick={() => runImport(false)}>
+            {importing && !replacing ? 'Importing…' : 'Import'}
+          </button>
+        </div>
+        <p className="sub" style={{ margin: '10px 0 0' }}>
+          Columns: {CSV_COLUMNS.required.join(', ')}; optional {CSV_COLUMNS.optional.join(', ')}.{' '}
+          <strong>CostBasis is the total paid for the position, not per share.</strong>{' '}
+          The whole file is checked first: if any row is wrong nothing is imported.
+          {csvFile && <> Selected: {csvFile}.</>}
+        </p>
+        {importError && (
+          <p role="alert" style={{ color: 'var(--neg)', margin: '12px 0 0' }}>{importError}</p>
+        )}
+        {imported && (
+          <p className="sub" style={{ margin: '12px 0 0' }}>
+            Imported “{imported.name}” with {imported.count} position{imported.count === 1 ? '' : 's'}.{' '}
+            <a href={positionsHref(imported.name)}>Positions</a>
+          </p>
+        )}
+        {replacing && (
+          <div role="alertdialog" aria-labelledby="pf-replace-title"
+               style={{ marginTop: 12, paddingTop: 12, borderTop: '1px solid var(--border)' }}>
+            <h3 className="h2" id="pf-replace-title">Replace “{replacing.name}”?</h3>
+            <p style={{ margin: '0 0 12px' }}>
+              A portfolio with this name already has {replacing.position_count} position
+              {replacing.position_count === 1 ? '' : 's'}. Importing replaces them with the
+              file’s. Its trade history and group memberships are kept, so the ledger may no
+              longer add up to the new positions.
+            </p>
+            <div className="controls">
+              <button type="button" className="seg" aria-pressed="true" disabled={importing}
+                      onClick={() => runImport(true)}>
+                {importing ? 'Replacing…' : 'Replace positions'}
+              </button>
+              <button type="button" className="seg" aria-pressed="false" disabled={importing}
+                      onClick={() => setReplacing(null)}>
+                Cancel
+              </button>
+            </div>
+          </div>
+        )}
       </section>
 
       {list === null && <div className="card skeleton" style={{ height: 200 }}

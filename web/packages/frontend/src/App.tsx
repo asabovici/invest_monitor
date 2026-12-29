@@ -4,6 +4,7 @@ import { Attribution } from './views/Attribution'
 import { Correlation } from './views/Correlation'
 import { Dashboard } from './views/Dashboard'
 import { Exposure } from './views/Exposure'
+import { Groups } from './views/Groups'
 import { Holdings } from './views/Holdings'
 import { Income } from './views/Income'
 import { Performance } from './views/Performance'
@@ -17,11 +18,11 @@ import { Trades } from './views/Trades'
 
 type View =
   | 'dashboard' | 'holdings' | 'performance' | 'attribution'
-  | 'exposure' | 'risk' | 'correlation' | 'stress' | 'projection' | 'income' | 'trades' | 'positions' | 'securities' | 'portfolios'
+  | 'exposure' | 'risk' | 'correlation' | 'stress' | 'projection' | 'income' | 'trades' | 'positions' | 'securities' | 'portfolios' | 'groups'
 
 const VIEWS: View[] = [
   'dashboard', 'holdings', 'performance', 'attribution', 'exposure', 'risk',
-  'correlation', 'stress', 'projection', 'income', 'trades', 'positions', 'securities', 'portfolios',
+  'correlation', 'stress', 'projection', 'income', 'trades', 'positions', 'securities', 'portfolios', 'groups',
 ]
 
 /** `null` means every portfolio — the default, and what the API serves when
@@ -117,6 +118,10 @@ const NAV: { id: View; label: string; icon: ReactNode }[] = [
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
       <path d="M3 7h18v12H3zM9 7V5h6v2" /><path d="M3 12h18" />
     </svg>) },
+  { id: 'groups', label: 'Groups', icon: (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+      <path d="M3 12l9-9h8v8l-9 9z" /><circle cx="15.5" cy="8.5" r="1.2" />
+    </svg>) },
 ]
 
 const TITLES: Record<View, string> = {
@@ -124,7 +129,7 @@ const TITLES: Record<View, string> = {
   attribution: 'Attribution', exposure: 'Exposure', risk: 'Risk',
   correlation: 'Correlation', stress: 'Stress test', projection: 'Projection', income: 'Income',
   trades: 'Trades', positions: 'Positions', securities: 'Security master',
-  portfolios: 'Portfolios',
+  portfolios: 'Portfolios', groups: 'Groups',
 }
 
 const AllIcon = (
@@ -259,6 +264,8 @@ export default function App() {
           <SecurityMaster key={dataDir} dataDir={dataDir} />
         ) : route.view === 'portfolios' ? (
           <Portfolios key={dataDir} dataDir={dataDir} onChanged={portfoliosChanged} />
+        ) : route.view === 'groups' ? (
+          <Groups key={dataDir} dataDir={dataDir} />
         ) : (
           <Income {...props} />
         )}
