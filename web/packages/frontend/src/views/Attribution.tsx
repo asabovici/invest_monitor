@@ -102,18 +102,23 @@ export function Attribution(
     return () => { live = false }
   }, [])
 
-  // Every picked benchmark is fetched for the same window as the portfolio,
-  // so all lines start together.
+  // Every picked benchmark is fetched from the portfolio's first recorded day
+  // in the window, so all lines start together. The requested start is not
+  // enough: under All there is none (and benchmark history goes back further
+  // than the metrics), and a portfolio's metrics can begin inside the window.
+  const benchStart = rep?.dates[0] ?? start
+  const ready = rep !== null && rep.dates.length > 0
   useEffect(() => {
+    if (!ready) return
     let live = true
     setBenches({}); setBenchError(null)
     Promise.all(picked.map((name) => Promise.all([
-      fetchBenchmarkReturns(name, start, dataDir), fetchBenchmarkStats(name, start, dataDir),
+      fetchBenchmarkReturns(name, benchStart, dataDir), fetchBenchmarkStats(name, benchStart, dataDir),
     ]).then(([returns, stats]) => [name, { returns, stats }] as const)))
       .then((pairs) => live && setBenches(Object.fromEntries(pairs)))
       .catch((e) => live && setBenchError(asError(e)))
     return () => { live = false }
-  }, [dataDir, start, picked])
+  }, [dataDir, benchStart, picked, ready])
 
   if (!portfolio) return <NeedsPortfolio what="Performance attribution" />
 
@@ -272,7 +277,11 @@ export function Attribution(
                   {picked.map((name) => {
                     const b = benches[name]
                     if (!b) {
-                      return <tr key={name}><td><b>{name}</b></td><td colSpan={4} className="sub">Loading…</td></tr>
+                      return (
+                        <tr key={name} aria-busy="true">
+                          <td><b>{name}</b></td><td colSpan={4} className="sub">Loading…</td>
+                        </tr>
+                      )
                     }
                     const warning = coverageWarning(b.stats)
                     const total = b.stats.proxies_used.length + b.stats.proxies_missing.length
