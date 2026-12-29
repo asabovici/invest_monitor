@@ -24,10 +24,14 @@ def get_dashboard(
     portfolio: Annotated[
         str | None, Query(description="Scope to one portfolio; omit for all.")
     ] = None,
+    group: Annotated[
+        str | None,
+        Query(description="Scope to one portfolio group; omit for all. Not with `portfolio`."),
+    ] = None,
 ) -> DashboardSnapshot:
     """Totals, breakdowns, weekly value series, and priced holdings.
 
     The series is current holdings valued at historical prices — a
     constant-holdings view, not a record of past balances.
     """
-    return dashboard_service.get_snapshot(data_dir, start, portfolio)
+    return dashboard_service.get_snapshot(data_dir, start, portfolio, group=group)

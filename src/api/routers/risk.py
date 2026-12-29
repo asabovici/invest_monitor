@@ -23,6 +23,10 @@ def get_risk(
     portfolio: Annotated[
         str | None, Query(description="Scope to one portfolio; omit for all.")
     ] = None,
+    group: Annotated[
+        str | None,
+        Query(description="Scope to one portfolio group; omit for all. Not with `portfolio`."),
+    ] = None,
 ) -> RiskReport:
     """Trailing risk metrics plus a forward Monte Carlo projection.
 
@@ -32,5 +36,5 @@ def get_risk(
     """
     return risk_service.get_risk(
         data_dir, years, goal_amount, monthly_contribution, num_simulations,
-        portfolio,
+        portfolio, group=group,
     )

@@ -72,3 +72,77 @@ def test_risk_scoping_composes_with_its_other_params(client: TestClient) -> None
     assert body["projection"]["years"] == 7
     assert body["projection"]["num_simulations"] == 200
     assert body["projection"]["monthly_contribution"] == 250
+
+
+# ── Group scope ──────────────────────────────────────────────────────────────
+
+GROUP_SCREENS = SCREENS + ["/performance"]
+TAXABLE = ["Demo Brokerage", "Demo Cash & CDs"]
+
+
+@pytest.fixture
+def group_dir(tmp_path) -> str:
+    """A scratch copy of the demo data with two groups: Taxable and Empty."""
+    import shutil
+
+    from src.services import groups
+    from src.services._db import reset_db_cache
+
+    dest = tmp_path / "data"
+    shutil.copytree("data_demo", dest)
+    reset_db_cache()
+    groups.create_group(str(dest), "Taxable")
+    groups.set_group_members(str(dest), "Taxable", TAXABLE)
+    groups.create_group(str(dest), "Empty")
+    yield str(dest)
+    reset_db_cache()
+
+
+@pytest.mark.parametrize("path", GROUP_SCREENS)
+def test_group_scope_is_smaller_than_the_whole(
+    client: TestClient, group_dir: str, path: str
+) -> None:
+    h = {"X-Data-Dir": group_dir}
+    whole = client.get(path, headers=h).json()
+    r = client.get(path, params={"group": "Taxable"}, headers=h)
+    assert r.status_code == 200
+    body = r.json()
+    if "market_value" in body:
+        assert 0 < body["market_value"] < whole["market_value"]
+    else:
+        members = set()
+        for p in TAXABLE:
+            members |= {
+                x["ticker"]
+                for x in client.get("/dashboard", params={"portfolio": p}, headers=h)
+                .json()["holdings"]
+            }
+        assert {s["ticker"] for s in body["series"]} <= members
+
+
+@pytest.mark.parametrize("path", GROUP_SCREENS)
+def test_unknown_group_is_404(client: TestClient, group_dir: str, path: str) -> None:
+    r = client.get(path, params={"group": "No Such Group"}, headers={"X-Data-Dir": group_dir})
+    assert r.status_code == 404
+    assert "not found" in r.json()["detail"].lower()
+
+
+@pytest.mark.parametrize("path", GROUP_SCREENS)
+def test_portfolio_and_group_is_400(client: TestClient, group_dir: str, path: str) -> None:
+    r = client.get(
+        path,
+        params={"group": "Taxable", "portfolio": "Demo Brokerage"},
+        headers={"X-Data-Dir": group_dir},
+    )
+    assert r.status_code == 400
+    assert "not both" in r.json()["detail"]
+
+
+@pytest.mark.parametrize("path", GROUP_SCREENS)
+def test_empty_group(client: TestClient, group_dir: str, path: str) -> None:
+    r = client.get(path, params={"group": "Empty"}, headers={"X-Data-Dir": group_dir})
+    if path == "/dashboard":
+        assert r.status_code == 200
+        assert r.json()["market_value"] == 0
+    else:
+        assert r.status_code == 400

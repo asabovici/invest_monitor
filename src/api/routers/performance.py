@@ -19,6 +19,10 @@ def get_performance(
     portfolio: Annotated[
         str | None, Query(description="Scope to one portfolio; omit for all.")
     ] = None,
+    group: Annotated[
+        str | None,
+        Query(description="Scope to one portfolio group; omit for all. Not with `portfolio`."),
+    ] = None,
     start: Annotated[
         str | None, Query(description="ISO date; trims the window. Omit for all history.")
     ] = None,
@@ -28,4 +32,4 @@ def get_performance(
     Series are rebased to each ticker's own first sample, so a holding that
     starts mid-window still begins at 0% rather than jumping.
     """
-    return performance_service.get_performance(data_dir, portfolio, start)
+    return performance_service.get_performance(data_dir, portfolio, start, group=group)

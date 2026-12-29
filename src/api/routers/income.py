@@ -19,10 +19,14 @@ def get_income(
     portfolio: Annotated[
         str | None, Query(description="Scope to one portfolio; omit for all.")
     ] = None,
+    group: Annotated[
+        str | None,
+        Query(description="Scope to one portfolio group; omit for all. Not with `portfolio`."),
+    ] = None,
 ) -> IncomeReport:
     """Projected annual and monthly income across every account.
 
     The total is a floor: holdings with no income rate on record contribute
     nothing and are listed separately.
     """
-    return income_service.get_income(data_dir, portfolio)
+    return income_service.get_income(data_dir, portfolio, group=group)
