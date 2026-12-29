@@ -126,19 +126,23 @@ def _breakdown(
     )
 
 
-def get_exposure(data_dir: str, portfolio: str | None = None) -> ExposureReport:
+def get_exposure(
+    data_dir: str, portfolio: str | None = None, group: str | None = None
+) -> ExposureReport:
     """Look-through exposure by asset class and by equity sector.
 
     ``portfolio`` scopes the report to one account; ``None`` spans every
     portfolio. Scoping is applied to the snapshot, so the look-through is
     recomputed against the scoped holdings rather than resliced.
 
+    ``group`` scopes to a portfolio group's members (see ``get_snapshot``).
+
     Raises ``ValueError`` when the portfolio has no priced holdings, or
     when ``portfolio`` names one that does not exist.
     """
     from src.services.dashboard import get_snapshot
 
-    snap = get_snapshot(data_dir, portfolio=portfolio)
+    snap = get_snapshot(data_dir, portfolio=portfolio, group=group)
     if not snap.holdings:
         raise ValueError("No priced holdings — nothing to break down.")
 
