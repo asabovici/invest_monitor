@@ -10,6 +10,14 @@ PORTFOLIOS_FILE = "portfolios.parquet"
 POSITIONS_FILE = "positions.parquet"
 TRADES_FILE = "trades.parquet"
 FUND_HOLDINGS_FILE = "fund_holdings.parquet"
+FUND_HOLDINGS_REFRESH_FILE = "fund_holdings_refresh.parquet"
+FUND_HOLDINGS_COLUMNS = [
+    "fund_ticker", "as_of_date", "holding_ticker", "holding_name", "weight", "sector", "asset_type",
+    "cusip", "isin", "lei", "value_usd", "asset_category", "issuer_category", "country", "currency",
+    "payoff", "is_derivative", "maturity_date", "coupon", "source", "filing_id",
+]
+_FUND_HOLDINGS_FLOAT_COLUMNS = ("weight", "value_usd", "coupon")
+HOLDINGS_REFRESH_COLUMNS = ["fund_ticker", "last_tried_at", "status", "message", "filing_id"]
 FUND_PROFILES_FILE = "fund_profiles.parquet"
 SECTOR_BETAS_FILE  = "sector_betas.parquet"
 DAILY_SECURITY_METRICS_FILE   = "daily_security_metrics.parquet"
@@ -28,7 +36,7 @@ class Database:
         self._init_store()
 
     # Default backfill values for columns added via schema migrations.
-    _MIGRATION_DEFAULTS = {"income_rate": 0.0, "payment_frequency": 1}
+    _MIGRATION_DEFAULTS = {"income_rate": 0.0, "payment_frequency": 1, "source": "csv"}
 
     def _init_store(self):
         os.makedirs(os.path.join(self.data_dir, PRICES_DIR), exist_ok=True)
@@ -39,7 +47,8 @@ class Database:
             self._portfolios_path(): ["name", "created_at"],
             self._positions_path(): ["portfolio_name", "ticker", "quantity", "cost_basis"],
             self._trades_path(): ["trade_id", "portfolio_name", "ticker", "side", "quantity", "trade_price", "trade_date"],
-            self._fund_holdings_path(): ["fund_ticker", "as_of_date", "holding_ticker", "holding_name", "weight", "sector", "asset_type"],
+            self._fund_holdings_path(): FUND_HOLDINGS_COLUMNS,
+            self._fund_holdings_refresh_path(): HOLDINGS_REFRESH_COLUMNS,
             self._fund_profiles_path(): ["fund_ticker", "as_of_date", "category", "key", "weight"],
             self._sector_betas_path(): ["sector_a", "sector_b", "beta", "as_of_date"],
             self._daily_security_metrics_path(): [
@@ -95,6 +104,9 @@ class Database:
 
     def _fund_holdings_path(self) -> str:
         return os.path.join(self.data_dir, FUND_HOLDINGS_FILE)
+
+    def _fund_holdings_refresh_path(self) -> str:
+        return os.path.join(self.data_dir, FUND_HOLDINGS_REFRESH_FILE)
 
     def _fund_profiles_path(self) -> str:
         return os.path.join(self.data_dir, FUND_PROFILES_FILE)
@@ -582,47 +594,104 @@ class Database:
 
     # ── Fund holdings (lookthrough) ────────────────────────────────────────────
 
-    def save_fund_holdings(self, fund_ticker: str, as_of_date: str, holdings: pd.DataFrame) -> None:
+    def _read_fund_holdings(self) -> pd.DataFrame:
+        df = pd.read_parquet(self._fund_holdings_path())
+        for c in _FUND_HOLDINGS_FLOAT_COLUMNS:
+            df[c] = df[c].astype(float)
+        return df
+
+    def save_fund_holdings(
+        self,
+        fund_ticker: str,
+        as_of_date: str,
+        holdings: pd.DataFrame,
+        source: str = "csv",
+        filing_id: Optional[str] = None,
+    ) -> None:
         """Store a holdings snapshot for a fund/ETF.
 
-        holdings must have columns: holding_ticker, holding_name, weight, sector, asset_type.
-        Replaces any existing snapshot for the same (fund_ticker, as_of_date).
+        holdings needs holding_ticker, holding_name, weight, sector, asset_type; any other
+        FUND_HOLDINGS_COLUMNS missing from it are stored as None.
+        Replaces any existing snapshot for the same (fund_ticker, as_of_date, source).
         """
-        df = pd.read_parquet(self._fund_holdings_path())
-        df = df[~((df["fund_ticker"] == fund_ticker) & (df["as_of_date"] == as_of_date))]
+        df = self._read_fund_holdings()
+        same = (df["fund_ticker"] == fund_ticker) & (df["as_of_date"] == as_of_date) & (df["source"] == source)
+        df = df[~same]
         new_rows = holdings.copy()
         new_rows["fund_ticker"] = fund_ticker
         new_rows["as_of_date"] = as_of_date
-        new_rows = new_rows[["fund_ticker", "as_of_date", "holding_ticker", "holding_name", "weight", "sector", "asset_type"]]
-        pd.concat([df, new_rows], ignore_index=True).to_parquet(self._fund_holdings_path(), index=False)
+        new_rows["source"] = source
+        new_rows["filing_id"] = filing_id
+        for c in FUND_HOLDINGS_COLUMNS:
+            if c not in new_rows.columns:
+                new_rows[c] = None
+        new_rows = new_rows[FUND_HOLDINGS_COLUMNS]
+        out = pd.concat([df.astype(object), new_rows.astype(object)], ignore_index=True)
+        for c in _FUND_HOLDINGS_FLOAT_COLUMNS:
+            out[c] = out[c].astype(float)
+        out.to_parquet(self._fund_holdings_path(), index=False)
 
-    def get_fund_holdings(self, fund_ticker: str, as_of_date: Optional[str] = None) -> pd.DataFrame:
-        """Return holdings for a fund.  If as_of_date is None, returns the latest snapshot."""
-        df = pd.read_parquet(self._fund_holdings_path())
-        df = df[df["fund_ticker"] == fund_ticker]
+    def get_fund_holdings(
+        self, fund_ticker: str, as_of_date: Optional[str] = None, sources: tuple = ("csv",)
+    ) -> pd.DataFrame:
+        """Return holdings for a fund.  If as_of_date is None, returns the latest snapshot.
+
+        Only rows from ``sources`` are considered (CSV uploads by default).
+        """
+        df = self._read_fund_holdings()
+        df = df[(df["fund_ticker"] == fund_ticker) & df["source"].isin(sources)]
         if df.empty:
             return df
         if as_of_date is None:
             as_of_date = df["as_of_date"].max()
         return df[df["as_of_date"] == as_of_date].reset_index(drop=True)
 
-    def list_fund_holdings_dates(self, fund_ticker: str) -> List[str]:
+    def list_fund_holdings_dates(self, fund_ticker: str, sources: tuple = ("csv",)) -> List[str]:
         """Return all snapshot dates for a fund, newest first."""
         df = pd.read_parquet(self._fund_holdings_path())
-        dates = df[df["fund_ticker"] == fund_ticker]["as_of_date"].unique().tolist()
-        return sorted(dates, reverse=True)
+        df = df[(df["fund_ticker"] == fund_ticker) & df["source"].isin(sources)]
+        return sorted(df["as_of_date"].unique().tolist(), reverse=True)
 
-    def delete_fund_holdings(self, fund_ticker: str, as_of_date: str) -> None:
+    def delete_fund_holdings(self, fund_ticker: str, as_of_date: str, source: str = "csv") -> None:
         """Remove a specific holdings snapshot."""
         df = pd.read_parquet(self._fund_holdings_path())
-        df[~((df["fund_ticker"] == fund_ticker) & (df["as_of_date"] == as_of_date))].to_parquet(
-            self._fund_holdings_path(), index=False
-        )
+        same = (df["fund_ticker"] == fund_ticker) & (df["as_of_date"] == as_of_date) & (df["source"] == source)
+        df[~same].to_parquet(self._fund_holdings_path(), index=False)
 
-    def list_funds_with_holdings(self) -> List[str]:
+    def list_funds_with_holdings(self, sources: tuple = ("csv",)) -> List[str]:
         """Return all fund tickers that have at least one holdings snapshot."""
         df = pd.read_parquet(self._fund_holdings_path())
-        return df["fund_ticker"].unique().tolist()
+        return df[df["source"].isin(sources)]["fund_ticker"].unique().tolist()
+
+    def list_fund_holdings_snapshots(self) -> pd.DataFrame:
+        """One row per (fund_ticker, as_of_date, source) with its filing_id and holding count."""
+        df = pd.read_parquet(self._fund_holdings_path())
+        cols = ["fund_ticker", "as_of_date", "source", "filing_id", "holdings"]
+        if df.empty:
+            return pd.DataFrame(columns=cols)
+        g = df.groupby(["fund_ticker", "as_of_date", "source"], dropna=False)
+        out = g.agg(filing_id=("filing_id", "first"), holdings=("holding_ticker", "size")).reset_index()
+        return out[cols]
+
+    def record_holdings_refresh(
+        self, fund_ticker: str, status: str, message: str = "", filing_id: Optional[str] = None
+    ) -> None:
+        """Upsert the last refresh attempt for a fund (status: ok | unchanged | not_found | error)."""
+        df = pd.read_parquet(self._fund_holdings_refresh_path())
+        df = df[df["fund_ticker"] != fund_ticker]
+        row = pd.DataFrame([{
+            "fund_ticker": fund_ticker,
+            "last_tried_at": pd.Timestamp.now(tz="UTC").isoformat(),
+            "status": status,
+            "message": message,
+            "filing_id": filing_id,
+        }])
+        pd.concat([df.astype(object), row.astype(object)], ignore_index=True).to_parquet(
+            self._fund_holdings_refresh_path(), index=False
+        )
+
+    def get_holdings_refresh(self) -> pd.DataFrame:
+        return pd.read_parquet(self._fund_holdings_refresh_path())
 
     # ── Fund profiles (asset class + sector weightings) ───────────────────────
 
