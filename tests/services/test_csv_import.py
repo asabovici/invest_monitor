@@ -122,6 +122,80 @@ def test_a_csv_with_a_sector_still_updates_it(tmp_path) -> None:
     assert _get_db(d).get_asset("VTI").sector == "Equity"
 
 
+# ── CUSIP and ISIN ───────────────────────────────────────────────────────────
+
+IDHEAD = HEAD + ",CUSIP,ISIN"
+AAPL_ISIN, MSFT_ISIN = "US0378331005", "US5949181045"
+
+
+def test_csv_import_stores_cusip_and_isin(tmp_path) -> None:
+    d = str(tmp_path)
+    load_portfolio_from_csv(d, "P", IDHEAD + "\nAAPL,Apple,Stock,1,10,USD,Tech,037833100,us0378331005\n")
+    aapl = _get_db(d).get_asset("AAPL")
+    assert (aapl.cusip, aapl.isin) == ("037833100", AAPL_ISIN)
+
+
+def test_csv_import_blank_identifier_keeps_stored(tmp_path) -> None:
+    d = str(tmp_path)
+    _get_db(d).add_asset(Asset(ticker="AAPL", name="Apple", asset_type=AssetType.STOCK,
+                               cusip="037833100", isin=AAPL_ISIN, edgar_id="320193"))
+    load_portfolio_from_csv(d, "P", IDHEAD + "\nAAPL,Apple,Stock,1,10,USD,Tech,,\n")
+    aapl = _get_db(d).get_asset("AAPL")
+    assert (aapl.cusip, aapl.isin, aapl.edgar_id) == ("037833100", AAPL_ISIN, "320193")
+
+
+def test_csv_import_without_identifier_columns_keeps_stored(tmp_path) -> None:
+    d = str(tmp_path)
+    _get_db(d).add_asset(Asset(ticker="AAPL", name="Apple", asset_type=AssetType.STOCK,
+                               cusip="037833100", isin=AAPL_ISIN))
+    load_portfolio_from_csv(d, "P", HEAD + "\nAAPL,Apple,Stock,1,10,USD,Tech\n")
+    aapl = _get_db(d).get_asset("AAPL")
+    assert (aapl.cusip, aapl.isin) == ("037833100", AAPL_ISIN)
+
+
+def test_csv_import_bad_isin_is_row_numbered_and_writes_nothing(tmp_path) -> None:
+    d = str(tmp_path)
+    create_portfolio(d, "Existing")
+    before = _snapshot(d)
+    csv = IDHEAD + "\nAAPL,Apple,Stock,1,10,USD,Tech,,\nMSFT,Microsoft,Stock,1,10,USD,Tech,,US5949181046\n"
+    with pytest.raises(ValueError, match="row 3: ISIN") as exc:
+        load_portfolio_from_csv(d, "P", csv)
+    assert "nothing was imported" in str(exc.value)
+    assert _snapshot(d) == before
+
+
+def test_csv_import_bad_cusip_is_row_numbered(tmp_path) -> None:
+    with pytest.raises(ValueError, match="row 2: CUSIP"):
+        load_portfolio_from_csv(str(tmp_path), "P", IDHEAD + "\nAAPL,Apple,Stock,1,10,USD,Tech,037833101,\n")
+
+
+def test_csv_import_isin_twice_in_file_is_refused(tmp_path) -> None:
+    d = str(tmp_path)
+    csv = (IDHEAD + f"\nAAPL,Apple,Stock,1,10,USD,Tech,,{AAPL_ISIN}\n"
+           f"MSFT,Microsoft,Stock,1,10,USD,Tech,,{AAPL_ISIN}\n")
+    with pytest.raises(ValueError, match="row 3: ISIN") as exc:
+        load_portfolio_from_csv(d, "P", csv)
+    assert "row 2" in str(exc.value)
+    assert _get_db(d).list_portfolios() == []
+
+
+def test_csv_import_isin_stored_on_another_ticker_is_refused(tmp_path) -> None:
+    d = str(tmp_path)
+    _get_db(d).add_asset(Asset(ticker="AAPL", name="Apple", asset_type=AssetType.STOCK, isin=AAPL_ISIN))
+    before = _snapshot(d)
+    csv = IDHEAD + f"\nMSFT,Microsoft,Stock,1,10,USD,Tech,,{MSFT_ISIN}\nXYZ,Xyz,Stock,1,10,USD,Tech,,{AAPL_ISIN}\n"
+    with pytest.raises(ValueError, match=f"row 3: ISIN {AAPL_ISIN} is already on AAPL"):
+        load_portfolio_from_csv(d, "P", csv)
+    assert _snapshot(d) == before
+
+
+def test_csv_import_same_ticker_same_isin_is_fine(tmp_path) -> None:
+    d = str(tmp_path)
+    _get_db(d).add_asset(Asset(ticker="AAPL", name="Apple", asset_type=AssetType.STOCK, isin=AAPL_ISIN))
+    load_portfolio_from_csv(d, "P", IDHEAD + f"\nAAPL,Apple,Stock,1,10,USD,Tech,,{AAPL_ISIN}\n")
+    assert _get_db(d).get_asset("AAPL").isin == AAPL_ISIN
+
+
 # ── replace_existing ─────────────────────────────────────────────────────────
 
 ONE = HEAD + "\nVTI,Vanguard,ETF,1,10,USD,Blend\n"

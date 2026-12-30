@@ -32,8 +32,8 @@ class Ingester:
     def load_portfolio_from_frame(self, df: pd.DataFrame, portfolio_name: str) -> Portfolio:
         """Save a portfolio from an already-parsed positions frame.
 
-        The frame has the CSV's columns. A blank or absent ``Sector`` or
-        ``Currency`` keeps the stored asset's value (``USD`` and an empty sector
+        The frame has the CSV's columns. A blank or absent ``Sector``,
+        ``Currency``, ``CUSIP`` or ``ISIN`` keeps the stored asset's value (``USD`` and an empty sector
         for a ticker the security master does not know yet). Nothing is written
         until every row has been turned into an asset and a position, so a bad
         row cannot leave the earlier rows in the security master.
@@ -70,6 +70,9 @@ class Ingester:
                 income_rate=stored.income_rate if stored else 0.0,
                 payment_frequency=stored.payment_frequency if stored else 1,
                 constituents=constituents or (stored.constituents if stored else []),
+                cusip=cell(row, "CUSIP") or (stored.cusip if stored else None),
+                isin=cell(row, "ISIN") or (stored.isin if stored else None),
+                edgar_id=stored.edgar_id if stored else None,
             )
             quantity = float(row["Quantity"])
             built.append((asset, Position(

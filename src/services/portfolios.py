@@ -24,6 +24,8 @@ from src.data.ingestion import Ingester
 from src.services._db import _get_db
 from src.services.names import clean_name, fold as _fold
 from src.services.tickers import is_valid_ticker, stored_ticker
+from src.database import Database
+from src.identifiers import normalise_cusip, normalise_isin
 from src.models import Asset, AssetType, Portfolio, Position
 
 
@@ -140,7 +142,7 @@ _CSV_REQUIRED = ["Ticker", "Name", "Type", "Quantity", "CostBasis"]
 _CSV_MAX_PROBLEMS = 5
 
 
-def _parse_csv(csv_text: str) -> pd.DataFrame:
+def _parse_csv(csv_text: str, db: Database | None = None) -> pd.DataFrame:
     """Parse and validate CSV text into the frame the ingester saves.
 
     Everything is checked before anything is written, so a refused file changes
@@ -152,6 +154,9 @@ def _parse_csv(csv_text: str) -> pd.DataFrame:
     (``src.services.tickers``): a ticker becomes a file name and a URL path
     segment, and one made only of dots would let a browser turn
     ``DELETE /portfolios/P/positions/..`` into ``DELETE /portfolios/P``.
+
+    Optional ``CUSIP`` and ``ISIN`` cells are normalised in the returned frame.
+    With ``db``, an ISIN already stored on a different ticker is a problem too.
     """
     text = csv_text.lstrip("\ufeff")
     try:
@@ -164,8 +169,8 @@ def _parse_csv(csv_text: str) -> pd.DataFrame:
     if missing:
         raise ValueError(
             f"The CSV is missing column(s): {', '.join(missing)}. "
-            f"It needs {', '.join(_CSV_REQUIRED)}; Currency, Sector, ConstituentTickers "
-            "and ConstituentWeights are optional."
+            f"It needs {', '.join(_CSV_REQUIRED)}; Currency, Sector, CUSIP, ISIN, "
+            "ConstituentTickers and ConstituentWeights are optional."
         )
     frame = frame.apply(lambda col: col.str.strip())
     frame = frame[~(frame == "").all(axis=1)]  # blank lines
@@ -176,6 +181,13 @@ def _parse_csv(csv_text: str) -> pd.DataFrame:
     valid_types = [t.value for t in AssetType]
     seen: dict[str, int] = {}
     has_constituents = "ConstituentTickers" in frame.columns
+    isin_rows: dict[str, int] = {}
+    isin_owner: dict[str, str] = {}
+    if db is not None and "ISIN" in frame.columns:
+        stored = db.get_all_assets()
+        if not stored.empty and "isin" in stored.columns:
+            held = stored[stored["isin"].notna() & (stored["isin"] != "")]
+            isin_owner = dict(zip(held["isin"], held["ticker"]))
 
     def numbers(column: str) -> pd.Series:
         return pd.to_numeric(frame[column], errors="coerce")
@@ -207,6 +219,24 @@ def _parse_csv(csv_text: str) -> pd.DataFrame:
             problems.append(f"row {n}: Quantity {row['Quantity']!r} must be a number above 0 (no thousands separators)")
         if not (c == c and abs(c) != float("inf")) or c < 0:
             problems.append(f"row {n}: CostBasis {row['CostBasis']!r} must be a number, 0 or more (the total for the position, no thousands separators)")
+        for column, normalise in (("CUSIP", normalise_cusip), ("ISIN", normalise_isin)):
+            if column not in frame.columns or not row[column]:
+                continue
+            try:
+                frame.at[index, column] = normalise(row[column])
+            except ValueError as exc:
+                problems.append(f"row {n}: {column} {row[column]!r}: {exc}")
+            else:
+                if column != "ISIN":
+                    continue
+                isin = frame.at[index, column]
+                if isin in isin_rows:
+                    problems.append(f"row {n}: ISIN {isin} is already on row {isin_rows[isin]}")
+                    continue
+                isin_rows[isin] = n
+                owner = isin_owner.get(isin)
+                if owner and owner != ticker.upper():
+                    problems.append(f"row {n}: ISIN {isin} is already on {owner}")
         if has_constituents and row["ConstituentTickers"]:
             names = [t.strip() for t in row["ConstituentTickers"].split(",")]
             raw_weights = row.get("ConstituentWeights", "")
@@ -251,9 +281,9 @@ def load_portfolio_from_csv(
     name = _clean_name(name)
     if not (csv_text or "").strip():
         raise ValueError("csv_text is empty.")
-    frame = _parse_csv(csv_text)
-
     db = _get_db(data_dir)
+    frame = _parse_csv(csv_text, db)
+
     _refuse_lookalike(db, name)
     if not replace_existing and name in db.list_portfolios():
         raise ValueError(f"Portfolio '{name}' already exists.")
