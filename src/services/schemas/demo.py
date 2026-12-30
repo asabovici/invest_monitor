@@ -2,7 +2,17 @@
 
 from __future__ import annotations
 
+from typing import Literal
+
 from pydantic import BaseModel, Field
+
+
+class DemoResetRequest(BaseModel):
+    """Body of ``POST /demo/reset``. Requiring JSON makes the request one a
+    cross-site page can't send without a CORS preflight, which the API
+    doesn't allow."""
+
+    confirm: Literal[True]
 
 
 class DemoResetResult(BaseModel):

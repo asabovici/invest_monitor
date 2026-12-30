@@ -8,10 +8,15 @@ the live dataset.
 from __future__ import annotations
 
 import os
+import threading
 
 from src import demo as demo_data
 from src.services._db import _get_db, reset_db_cache
 from src.services.schemas.demo import DemoResetResult
+
+# One reset at a time per process: two interleaved resets would delete files
+# the other is seeding.
+_reset_lock = threading.Lock()
 
 
 def reset_demo(data_dir: str = demo_data.DEMO_DATA_DIR) -> DemoResetResult:
@@ -24,11 +29,12 @@ def reset_demo(data_dir: str = demo_data.DEMO_DATA_DIR) -> DemoResetResult:
     if os.path.basename(os.path.normpath(data_dir)) != demo_data.DEMO_DATA_DIR:
         raise ValueError("Only the demo dataset (data_demo) can be reset.")
 
-    demo_data.reset(data_dir)
-    # A cached Database may hold the old folder's state.
-    reset_db_cache()
-    demo_data.seed(data_dir)
-    reset_db_cache()
+    with _reset_lock:
+        demo_data.reset(data_dir)
+        # A cached Database may hold the old folder's state.
+        reset_db_cache()
+        demo_data.seed(data_dir)
+        reset_db_cache()
 
     db = _get_db(data_dir)
     metrics = db.get_daily_portfolio_metrics()

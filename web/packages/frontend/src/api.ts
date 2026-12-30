@@ -616,5 +616,6 @@ export interface DemoResetResult {
 
 /** Empty the demo dataset (sector betas kept) and seed it again, metrics
  *  included. Always acts on `data_demo/`: no data dir is sent, and the server
- *  ignores one anyway, so this can't reach the live dataset. */
-export const resetDemo = () => post<DemoResetResult>('/demo/reset', undefined)
+ *  ignores one anyway, so this can't reach the live dataset. The JSON body is
+ *  required: it keeps cross-site pages from triggering a reset. */
+export const resetDemo = () => post<DemoResetResult>('/demo/reset', { confirm: true })
