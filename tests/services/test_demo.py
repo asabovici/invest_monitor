@@ -91,3 +91,79 @@ def test_reset_demo_serves_new_data_after_cached_read(tmp_path):
     assert groups.list_groups(d)  # warms _get_db for d
     reset_demo(d)
     assert groups.list_groups(d) == []
+
+
+# ── Safety: a symlinked demo folder is never emptied ─────────────────────────
+
+
+def _live_dir_with_data(tmp_path):
+    live = tmp_path / "data"
+    (live / "prices").mkdir(parents=True)
+    (live / "portfolios.parquet").write_bytes(b"live")
+    (live / "prices" / "AAPL.parquet").write_bytes(b"live")
+    return live
+
+
+def _listing(d):
+    return sorted(str(p.relative_to(d)) for p in d.rglob("*"))
+
+
+def test_reset_refuses_a_symlinked_demo_folder(tmp_path):
+    live = _live_dir_with_data(tmp_path)
+    before = _listing(live)
+    (tmp_path / "data_demo").symlink_to(live, target_is_directory=True)
+    with pytest.raises(ValueError, match="symbolic link"):
+        demo.reset(str(tmp_path / "data_demo"))
+    assert _listing(live) == before
+
+
+def test_reset_demo_refuses_a_symlinked_demo_folder(tmp_path):
+    live = _live_dir_with_data(tmp_path)
+    before = _listing(live)
+    (tmp_path / "data_demo").symlink_to(live, target_is_directory=True)
+    with pytest.raises(ValueError, match="symbolic link"):
+        reset_demo(str(tmp_path / "data_demo"))
+    assert _listing(live) == before
+
+
+def test_reset_demo_refuses_a_folder_inside_a_symlink_to_live(tmp_path):
+    """A data_demo link one level down (another folder's data_demo pointing at
+    the live data) is refused too."""
+    live = _live_dir_with_data(tmp_path)
+    before = _listing(live)
+    alias = tmp_path / "alias"
+    alias.mkdir()
+    (alias / "data_demo").symlink_to(live, target_is_directory=True)
+    with pytest.raises(ValueError):
+        reset_demo(str(alias / "data_demo"))
+    assert _listing(live) == before
+
+
+def test_reset_removes_a_link_inside_without_following_it(tmp_path):
+    live = _live_dir_with_data(tmp_path)
+    before = _listing(live)
+    d = tmp_path / "data_demo"
+    d.mkdir()
+    (d / "prices").symlink_to(live / "prices", target_is_directory=True)
+    demo.reset(str(d))
+    assert _listing(d) == []
+    assert _listing(live) == before
+
+
+# ── A seed whose metrics step failed is finished by the next seed ────────────
+
+
+def test_seed_after_a_failed_metrics_step_adds_the_metrics(tmp_path, monkeypatch):
+    from src.attribution import AttributionEngine
+
+    d = str(tmp_path / "data_demo")
+
+    def boom(self, *a, **k):
+        raise RuntimeError("metrics failed")
+
+    with monkeypatch.context() as m:
+        m.setattr(AttributionEngine, "refresh_all", boom)
+        with pytest.raises(RuntimeError):
+            demo.seed(d)
+    db = demo.seed(d)
+    assert set(db.get_daily_portfolio_metrics()["portfolio_name"]) == set(demo.DEMO_PORTFOLIOS)

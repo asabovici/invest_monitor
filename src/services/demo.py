@@ -26,14 +26,24 @@ def reset_demo(data_dir: str = demo_data.DEMO_DATA_DIR) -> DemoResetResult:
     what was rebuilt.
 
     Raises:
-        ValueError: ``data_dir`` is not a folder named ``data_demo``.
+        ValueError: ``data_dir`` is not a folder named ``data_demo``, is a
+            symbolic link, or really is another folder (through a linked parent).
     """
     if os.path.basename(os.path.normpath(data_dir)) != demo_data.DEMO_DATA_DIR:
+        raise ValueError("Only the demo dataset (data_demo) can be reset.")
+    if os.path.islink(os.path.normpath(data_dir)):
+        raise ValueError(
+            "The demo folder is a symbolic link; refusing to reset it, since that "
+            "would empty the folder it points to."
+        )
+    # Through a linked parent the real folder could be another dataset.
+    if os.path.basename(os.path.realpath(data_dir)) != demo_data.DEMO_DATA_DIR:
         raise ValueError("Only the demo dataset (data_demo) can be reset.")
 
     with _reset_lock:
         demo_data.reset(data_dir)
-        # A cached Database may hold the old folder's state.
+        # Belt and braces: Database holds no data in memory today, but the
+        # cache is keyed by path and a new instance is cheap.
         reset_db_cache()
         demo_data.seed(data_dir)
         reset_db_cache()

@@ -54,7 +54,20 @@ def is_seeded(db: Database) -> bool:
 
 def reset(data_dir: str = DEMO_DATA_DIR) -> None:
     """Empty the demo data directory, except ``KEPT_ON_RESET``, so the next
-    ``seed()`` starts fresh. A missing directory is left missing."""
+    ``seed()`` starts fresh. A missing directory is left missing.
+
+    A demo folder that is a symbolic link is refused: emptying it would empty
+    whatever it points to, which could be the live dataset. Links *inside* the
+    folder are removed, never followed.
+
+    Raises:
+        ValueError: ``data_dir`` is a symbolic link.
+    """
+    if os.path.islink(os.path.normpath(data_dir)):
+        raise ValueError(
+            f"{data_dir} is a symbolic link; refusing to reset it, since that would "
+            "empty the folder it points to."
+        )
     if not os.path.isdir(data_dir):
         return
     for entry in os.listdir(data_dir):
@@ -78,6 +91,10 @@ def seed(data_dir: str = DEMO_DATA_DIR, with_prices: bool = True) -> Database:
     """
     db = Database(data_dir)
     if is_seeded(db):
+        # A seed whose metrics step failed left portfolios but no metrics;
+        # finish it, so the screens that read stored metrics work.
+        if with_prices and db.get_daily_portfolio_metrics().empty:
+            AttributionEngine(db).refresh_all()
         return db
 
     # ── Assets ────────────────────────────────────────────────────────────────
