@@ -19,6 +19,7 @@ from src.api.routers import (
     dashboard,
     demo,
     exposure,
+    fund_holdings,
     groups,
     income,
     performance,
@@ -82,6 +83,7 @@ app.include_router(scenarios.router)
 app.include_router(benchmarks.router)
 app.include_router(groups.router)
 app.include_router(assets.router)
+app.include_router(fund_holdings.router)
 app.include_router(trades.router)
 app.include_router(agents.router)
 app.include_router(summaries.router)

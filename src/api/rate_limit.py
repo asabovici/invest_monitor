@@ -90,6 +90,8 @@ _EXACT_LIMITED_PATHS = frozenset({
     "/demo/reset",
     # Up to 10,000 runs x 80 years x 6 asset types.
     "/wealth/projection",
+    # Calls the SEC for every held fund.
+    "/fund-holdings/refresh",
 })
 
 _logger = logging.getLogger(__name__)

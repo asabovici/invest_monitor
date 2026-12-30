@@ -20,6 +20,7 @@ src/api/
 │   ├── dashboard.py
 │   ├── demo.py
 │   ├── exposure.py
+│   ├── fund_holdings.py
 │   ├── income.py
 │   ├── risk.py
 │   ├── benchmarks.py
