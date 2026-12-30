@@ -316,12 +316,14 @@ export interface BenchmarkInfo {
   weights: Record<string, number>
 }
 
-/** Which of the recipe's tickers had prices. A missing one counts as a 0%
- *  return at its full weight, so a non-empty `proxies_missing` means the
+/** Which of the recipe's tickers had prices. Either non-empty list means the
  *  numbers are not the recipe's. */
 interface BenchmarkCoverage {
   proxies_used: string[]
+  /** No price file: counts as a 0% return at its full weight. */
   proxies_missing: string[]
+  /** A file but no price in the window: dropped, the others scaled up. */
+  proxies_left_out: string[]
 }
 
 export interface BenchmarkReturns extends BenchmarkCoverage {

@@ -56,29 +56,44 @@ def _series_to_lists(series: pd.Series) -> tuple[list[date], list[float]]:
     return dates, values
 
 
-def _has_stored_price(data_dir: str, ticker: str, start_str: str | None) -> bool:
-    """Whether ``ticker`` has a stored price on or after ``start_str``.
+def _price_file_state(
+    data_dir: str, ticker: str, start_str: str | None, end_str: str | None,
+) -> str:
+    """``"used"`` (a price in the window), ``"left_out"`` (a file, but no price in
+    the window) or ``"missing"`` (no price file at all).
 
     Read from the price file itself: ``Database.get_historical_prices`` fills a
     ticker with no file with a constant 1.0, which would look like data.
     """
     path = price_path(data_dir, ticker)
     if path is None or not os.path.exists(path):
-        return False
+        return "missing"
     prices = pd.read_parquet(path)
+    if "price" not in prices.columns:
+        return "missing"
+    idx = pd.to_datetime(prices.index)
+    keep = prices["price"].notna().to_numpy()
     if start_str:
-        prices = prices[prices.index >= start_str]
-    return bool(prices["price"].notna().any()) if "price" in prices.columns else False
+        keep &= (idx >= pd.Timestamp(start_str))
+    if end_str:
+        keep &= (idx <= pd.Timestamp(end_str))
+    return "used" if keep.any() else "left_out"
 
 
-def _proxy_coverage(bench, data_dir: str, start_str: str | None) -> tuple[list[str], list[str]]:
-    """Split the recipe's proxies into those with a price in the window and those without.
+def _proxy_coverage(
+    bench, data_dir: str, start_str: str | None, end_str: str | None = None,
+) -> tuple[list[str], list[str], list[str]]:
+    """Split the recipe's proxies by how the benchmark maths treats them.
 
-    A proxy without prices is not left out of the series: the database fills it
-    with a constant price, so it counts as a 0% return at its full weight.
+    - used: has prices in the window.
+    - missing: no price file. The database fills it with a constant price, so
+      it counts as a 0% return at its full weight.
+    - left out: a file, but no price in the window. It drops out and the other
+      proxies' weights are scaled up.
     """
-    used = [t for t in bench.proxies if _has_stored_price(data_dir, t, start_str)]
-    return used, [t for t in bench.proxies if t not in used]
+    state = {t: _price_file_state(data_dir, t, start_str, end_str) for t in bench.proxies}
+    pick = lambda s: [t for t in bench.proxies if state[t] == s]  # noqa: E731
+    return pick("used"), pick("missing"), pick("left_out")
 
 
 def benchmark_returns(
@@ -102,7 +117,7 @@ def benchmark_returns(
 
     dates_d, daily_vals = _series_to_lists(daily)
     _, cum_vals = _series_to_lists(cum)
-    used, missing = _proxy_coverage(bench, data_dir, start_str)
+    used, missing, left_out = _proxy_coverage(bench, data_dir, start_str, end_str)
     return BenchmarkReturnsSeries(
         name=bench.name,
         dates=dates_d,
@@ -110,6 +125,7 @@ def benchmark_returns(
         cumulative_returns=cum_vals,
         proxies_used=used,
         proxies_missing=missing,
+        proxies_left_out=left_out,
     )
 
 
@@ -128,7 +144,7 @@ def benchmark_stats(
     start_str = start.isoformat() if isinstance(start, date) else start
     end_str = end.isoformat() if isinstance(end, date) else end
     stats = _bench_stats(bench, db, start_date=start_str, end_date=end_str)
-    used, missing = _proxy_coverage(bench, data_dir, start_str)
+    used, missing, left_out = _proxy_coverage(bench, data_dir, start_str, end_str)
     return BenchmarkStats(
         name=bench.name,
         period_return=stats.get("period_return"),
@@ -136,6 +152,7 @@ def benchmark_stats(
         max_drawdown=stats.get("max_drawdown"),
         proxies_used=used,
         proxies_missing=missing,
+        proxies_left_out=left_out,
     )
 
 

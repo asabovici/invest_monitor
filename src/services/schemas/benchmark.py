@@ -33,8 +33,15 @@ class BenchmarkReturnsSeries(BaseModel):
     proxies_missing: list[str] = Field(
         default_factory=list,
         description=(
-            "Proxy tickers with no price in the window. They count as a 0% return "
-            "at their full weight, so a non-empty list means the series is not the recipe."
+            "Proxy tickers with no price file. They count as a 0% return at their "
+            "full weight, so a non-empty list means the series is not the recipe."
+        ),
+    )
+    proxies_left_out: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Proxy tickers with a price file but no price in the window. They drop "
+            "out and the other proxies' weights are scaled up."
         ),
     )
 
@@ -51,8 +58,15 @@ class BenchmarkStats(BaseModel):
     proxies_missing: list[str] = Field(
         default_factory=list,
         description=(
-            "Proxy tickers with no price in the window. They count as a 0% return "
-            "at their full weight, so a non-empty list means the series is not the recipe."
+            "Proxy tickers with no price file. They count as a 0% return at their "
+            "full weight, so a non-empty list means the series is not the recipe."
+        ),
+    )
+    proxies_left_out: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Proxy tickers with a price file but no price in the window. They drop "
+            "out and the other proxies' weights are scaled up."
         ),
     )
 

@@ -48,7 +48,7 @@ the authoritative list. High-level groupings:
 | `/prices` | `/latest`, `/history`, `/returns` (prices plus daily and cumulative returns, at most 20 tickers; tickers with no stored price in the window are listed in `missing`), `/collect` (long-running) |
 | `/reports/{kind}/{portfolio}` | `risk`, `exposure`, `income`, `correlation`, `attribution` |
 | `/scenarios` | `/stress`, `/mc`, `/regimes` listings; `POST /stress/{portfolio}` runs |
-| `/benchmarks` | List + `/{name:path}/{returns,stats}` + `/compare/{portfolio}`. Returns and stats carry `proxies_used` / `proxies_missing`: a proxy with no price file counts as a 0% return at full weight, so a non-empty `proxies_missing` means the numbers are not the recipe's |
+| `/benchmarks` | List + `/{name:path}/{returns,stats}` + `/compare/{portfolio}`. Returns and stats take optional `start` / `end` (inclusive) and carry `proxies_used`, `proxies_missing` (no price file: counts as a 0% return at full weight) and `proxies_left_out` (a file but no price in the window: dropped, the others scaled up); either of the last two non-empty means the numbers are not the recipe's |
 | `/groups` | CRUD + atomic `/members` replace; per-member add/remove |
 | `/trades` | List (with `?portfolio_name=` filter), record |
 | `/agents` | `/kinds`, `/{kind}/sessions`, message / prime / history / end |

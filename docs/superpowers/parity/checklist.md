@@ -90,6 +90,12 @@ change. 24 checks, all passing on two consecutive runs:
 Found and fixed during the run: under All the benchmark was requested without a start, so it covered VTI from 2021
 against a portfolio window from 2024, and "vs 60/40" compared different periods (-66.93%).
 
+Found and fixed in the final review: with a period picked, the attribution headline return and max drawdown were the
+stored since-inception values (Demo Retirement over half its history: -21.71% shown, -24.64% for the window), so
+"vs benchmark" compared different periods; benchmarks ran to their latest price rather than the portfolio's last
+metrics day; and a proxy whose file had no price in the window was described as counting 0% when the maths leaves it
+out.
+
 **Data finding (not changed):** a benchmark proxy with no price file is filled by `Database.get_historical_prices`
 with a constant 1.0, so it counts as a 0% return at its full weight. `src/benchmarks.py`'s docstring says weights are
 renormalised over the proxies with data, which only holds for gaps inside existing files. On the live data only VTI,
@@ -171,7 +177,7 @@ position to an empty portfolio shows it in the sidebar after a reload.
 | Aggregate exposure | 819-931 | Exposure | ported; look-through toggle not compared |
 | Risk comparison and drawdown across portfolios | 990-1039 | Risk (single portfolio) | partial: cross-portfolio comparison todo |
 | Income projection | 1040-1150 | Income | ported, verified |
-| Performance attribution | 1151-1382 | Attribution | ported, verified (plan 2e): period picker, benchmark overlays (dashed), benchmark stats, vs first benchmark. **Behaviour change:** a benchmark missing some of its tickers' prices is flagged (they count as 0%), and benchmarks start at the portfolio's first day in the window (Streamlit started them at the period start). Group scope still shows "Pick a portfolio" |
+| Performance attribution | 1151-1382 | Attribution | ported, verified (plan 2e): period picker, benchmark overlays (dashed), benchmark stats, vs first benchmark. **Behaviour change:** a benchmark missing some of its tickers' prices is flagged (no price file: counts as 0%; a file with no price in the window: left out, the others scaled up), benchmarks run from the portfolio's first to its last recorded day in the window (Streamlit used the period start and the latest benchmark price), and the headline return and max drawdown cover the chosen period (they were since inception for every period). Group scope still shows "Pick a portfolio" |
 | Wealth projection (method, SWR, presets, correlation editor) | 1383-1979 | Projection | partial: needs service extraction (plan 2) |
 | Agent chat: Risk, Wealth, Research, PM, CIO | 1980-2138 | none | todo (plan 3) |
 | Load past context; save summary; clear | 1995-2100 | none | todo (plan 3) |

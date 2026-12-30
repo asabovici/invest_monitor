@@ -100,3 +100,19 @@ def test_end_trims_returns_and_stats(bench_dir):
     s = benchmark_stats(bench_dir, "60/40 Classic", end=end)
     assert s.period_return == pytest.approx(cut.cumulative_returns[-1])
     assert s.period_return != pytest.approx(benchmark_stats(bench_dir, "60/40 Classic").period_return)
+
+
+def test_proxy_with_file_outside_window_is_left_out_not_zero(bench_dir):
+    """BND has a file, but only from before the window: the maths leaves it out
+    (weights renormalised), which is not the 0%-at-full-weight of a missing file."""
+    idx = pd.bdate_range("2020-01-02", periods=50)
+    pd.DataFrame({"price": [80.0] * len(idx)}, index=idx).rename_axis("date").to_parquet(
+        os.path.join(bench_dir, "prices", "BND.parquet"))
+    reset_db_cache()
+    s = benchmark_stats(bench_dir, "60/40 Classic", start="2024-06-03")
+    assert s.proxies_used == ["VTI"]
+    assert s.proxies_missing == []
+    assert s.proxies_left_out == ["BND"]
+    vti_only = benchmark_returns(bench_dir, "60/40 Classic", start="2024-06-03")
+    # Left out, VTI carries full weight: the benchmark moves like VTI (0.1% a day).
+    assert vti_only.daily_returns[1] == pytest.approx(0.001, rel=1e-6)

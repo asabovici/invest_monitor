@@ -60,15 +60,27 @@ const asError = (e: unknown) => (e instanceof ApiError ? e : new ApiError(0, Str
 
 interface Bench { returns: BenchmarkReturns; stats: BenchmarkStats }
 
-/** "Built from VTI only; BND has no prices…", or null when the recipe is whole. */
+const list = (xs: string[]) => xs.join(', ')
+const verb = (xs: string[], one: string, many: string) => (xs.length === 1 ? one : many)
+
+/** What is wrong with a benchmark's recipe in this window, or null when it is
+ *  whole. The two kinds of gap are treated differently by the maths, so they
+ *  are named differently. */
 function coverageWarning(s: BenchmarkStats): string | null {
-  if (s.proxies_missing.length === 0) return null
-  if (s.proxies_used.length === 0) return 'No prices for any of its tickers.'
-  const missing = s.proxies_missing.join(', ')
-  return `Built from ${s.proxies_used.join(', ')} only; ${missing} ${
-    s.proxies_missing.length === 1 ? 'has' : 'have'} no prices and ${
-    s.proxies_missing.length === 1 ? 'counts' : 'count'} as 0%. ` +
-    'Run invest-monitor benchmarks fetch.'
+  const gaps = s.proxies_missing.length + s.proxies_left_out.length
+  if (gaps === 0) return null
+  if (s.proxies_used.length === 0) return 'No prices for any of its tickers in this window.'
+  const parts = [`Built from ${list(s.proxies_used)} only.`]
+  if (s.proxies_missing.length > 0) {
+    parts.push(`${list(s.proxies_missing)} ${verb(s.proxies_missing, 'has', 'have')} no prices `
+      + `and ${verb(s.proxies_missing, 'counts', 'count')} as 0%.`)
+  }
+  if (s.proxies_left_out.length > 0) {
+    parts.push(`${list(s.proxies_left_out)} ${verb(s.proxies_left_out, 'has', 'have')} no prices `
+      + 'in this window and ' + verb(s.proxies_left_out, 'is', 'are') + ' left out; the others are scaled up.')
+  }
+  parts.push('Run invest-monitor benchmarks fetch.')
+  return parts.join(' ')
 }
 
 const fmt = (v: number | null, signed: boolean) =>
@@ -289,6 +301,7 @@ export function Attribution(
                     }
                     const warning = coverageWarning(b.stats)
                     const total = b.stats.proxies_used.length + b.stats.proxies_missing.length
+                      + b.stats.proxies_left_out.length
                     return [
                       <tr key={name}>
                         <td><b>{name}</b></td>
