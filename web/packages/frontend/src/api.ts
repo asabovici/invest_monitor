@@ -343,11 +343,14 @@ export const fetchBenchmarks = () => get<BenchmarkInfo[]>('/benchmarks')
 
 // Names such as "60/40 Classic" contain a slash; seg() encodes it and the
 // route's {name:path} converter takes it back.
-export const fetchBenchmarkReturns = async (name: string, start: string | null, dataDir?: string) =>
-  get<BenchmarkReturns>(`/benchmarks/${seg(name)}/returns${qs({ start })}`, dataDir)
+// `start` and `end` (inclusive) bound the window.
+export const fetchBenchmarkReturns = async (
+  name: string, start: string | null, end: string | null, dataDir?: string,
+) => get<BenchmarkReturns>(`/benchmarks/${seg(name)}/returns${qs({ start, end })}`, dataDir)
 
-export const fetchBenchmarkStats = async (name: string, start: string | null, dataDir?: string) =>
-  get<BenchmarkStats>(`/benchmarks/${seg(name)}/stats${qs({ start })}`, dataDir)
+export const fetchBenchmarkStats = async (
+  name: string, start: string | null, end: string | null, dataDir?: string,
+) => get<BenchmarkStats>(`/benchmarks/${seg(name)}/stats${qs({ start, end })}`, dataDir)
 
 /** Shared by every request that is not a GET. `body` is omitted for a
  *  DELETE. A 204, or any empty body, resolves to `undefined` rather than

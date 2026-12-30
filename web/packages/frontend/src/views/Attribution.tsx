@@ -107,18 +107,22 @@ export function Attribution(
   // enough: under All there is none (and benchmark history goes back further
   // than the metrics), and a portfolio's metrics can begin inside the window.
   const benchStart = rep?.dates[0] ?? start
+  // …and they stop at its last recorded day, which can be days behind the
+  // latest benchmark price when metrics haven't been refreshed.
+  const benchEnd = rep?.dates.at(-1) ?? null
   const ready = rep !== null && rep.dates.length > 0
   useEffect(() => {
     if (!ready) return
     let live = true
     setBenches({}); setBenchError(null)
     Promise.all(picked.map((name) => Promise.all([
-      fetchBenchmarkReturns(name, benchStart, dataDir), fetchBenchmarkStats(name, benchStart, dataDir),
+      fetchBenchmarkReturns(name, benchStart, benchEnd, dataDir),
+      fetchBenchmarkStats(name, benchStart, benchEnd, dataDir),
     ]).then(([returns, stats]) => [name, { returns, stats }] as const)))
       .then((pairs) => live && setBenches(Object.fromEntries(pairs)))
       .catch((e) => live && setBenchError(asError(e)))
     return () => { live = false }
-  }, [dataDir, benchStart, picked, ready])
+  }, [dataDir, benchStart, benchEnd, picked, ready])
 
   if (!portfolio) return <NeedsPortfolio what="Performance attribution" />
 

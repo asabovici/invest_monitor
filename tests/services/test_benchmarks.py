@@ -89,3 +89,14 @@ def test_benchmark_with_no_prices_reports_all_missing(bench_dir):
 def test_proxy_before_start_counts_as_missing(bench_dir):
     s = benchmark_stats(bench_dir, "60/40 Classic", start="2030-01-01")
     assert s.proxies_used == []
+
+
+def test_end_trims_returns_and_stats(bench_dir):
+    """A benchmark can be cut at the portfolio's last recorded day."""
+    whole = benchmark_returns(bench_dir, "60/40 Classic")
+    end = whole.dates[100]
+    cut = benchmark_returns(bench_dir, "60/40 Classic", end=end)
+    assert cut.dates[-1] == end and len(cut.dates) == 101
+    s = benchmark_stats(bench_dir, "60/40 Classic", end=end)
+    assert s.period_return == pytest.approx(cut.cumulative_returns[-1])
+    assert s.period_return != pytest.approx(benchmark_stats(bench_dir, "60/40 Classic").period_return)

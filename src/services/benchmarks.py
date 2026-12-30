@@ -85,12 +85,19 @@ def benchmark_returns(
     data_dir: str,
     benchmark_name: str,
     start: date | str | None = None,
+    end: date | str | None = None,
 ) -> BenchmarkReturnsSeries:
-    """Daily + cumulative returns for a benchmark, optionally from ``start``."""
+    """Daily + cumulative returns for a benchmark, optionally from ``start`` to ``end``.
+
+    ``end`` (inclusive) lets a caller stop at a portfolio's last recorded day, so
+    a benchmark refreshed more recently than the metrics is not compared over a
+    longer window.
+    """
     bench = _resolve_benchmark(benchmark_name)
     db = _get_db(data_dir)
     start_str = start.isoformat() if isinstance(start, date) else start
-    daily = _bench_daily(bench, db, start_date=start_str)
+    end_str = end.isoformat() if isinstance(end, date) else end
+    daily = _bench_daily(bench, db, start_date=start_str, end_date=end_str)
     cum = (1.0 + daily).cumprod() - 1.0 if not daily.empty else daily
 
     dates_d, daily_vals = _series_to_lists(daily)
@@ -110,12 +117,17 @@ def benchmark_stats(
     data_dir: str,
     benchmark_name: str,
     start: date | str | None = None,
+    end: date | str | None = None,
 ) -> BenchmarkStats:
-    """Period return, annualised vol, max drawdown for the named benchmark."""
+    """Period return, annualised vol, max drawdown for the named benchmark.
+
+    ``start`` and ``end`` (inclusive) bound the window, as in ``benchmark_returns``.
+    """
     bench = _resolve_benchmark(benchmark_name)
     db = _get_db(data_dir)
     start_str = start.isoformat() if isinstance(start, date) else start
-    stats = _bench_stats(bench, db, start_date=start_str)
+    end_str = end.isoformat() if isinstance(end, date) else end
+    stats = _bench_stats(bench, db, start_date=start_str, end_date=end_str)
     used, missing = _proxy_coverage(bench, data_dir, start_str)
     return BenchmarkStats(
         name=bench.name,

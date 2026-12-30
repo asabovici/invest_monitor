@@ -150,6 +150,7 @@ def benchmark_daily_returns(
     benchmark: Benchmark,
     db: Database,
     start_date: str | None = None,
+    end_date: str | None = None,
 ) -> pd.Series:
     """Return the weighted daily-return series for a benchmark.
 
@@ -175,6 +176,8 @@ def benchmark_daily_returns(
     row_weight = valid.astype(float).mul(w, axis=1).sum(axis=1)
     contrib    = rets.fillna(0.0).mul(w, axis=1).sum(axis=1)
     daily = (contrib / row_weight).where(row_weight > 0).dropna()
+    if end_date:
+        daily = daily[daily.index <= pd.Timestamp(end_date)]
     daily.name = benchmark.name
     return daily
 
@@ -196,9 +199,10 @@ def benchmark_stats(
     benchmark: Benchmark,
     db: Database,
     start_date: str | None = None,
+    end_date: str | None = None,
 ) -> dict:
     """Period return, annualised vol, max drawdown for a benchmark."""
-    daily = benchmark_daily_returns(benchmark, db, start_date=start_date)
+    daily = benchmark_daily_returns(benchmark, db, start_date=start_date, end_date=end_date)
     if daily.empty or len(daily) < 2:
         return {"period_return": None, "vol_annualised": None, "max_drawdown": None}
     cum = (1.0 + daily).cumprod()
