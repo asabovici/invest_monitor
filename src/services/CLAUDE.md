@@ -47,6 +47,7 @@ src/services/
 ├── risk.py            # trailing risk metrics + Monte Carlo projection
 ├── income.py          # portfolio-wide income projection (delegates to reports.py)
 ├── production.py      # list_jobs / get / set_enabled / run / run_due / list_runs / refresh_metrics
+├── wealth.py          # retirement projection: presets, contributions-then-spending model (MC or deterministic)
 └── demo.py            # reset_demo: only a folder named data_demo; empty it (sector betas kept), seed with metrics
 ```
 

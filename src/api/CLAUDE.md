@@ -51,6 +51,7 @@ the authoritative list. High-level groupings:
 | `/scenarios` | `/stress`, `/mc`, `/regimes` listings; `POST /stress/{portfolio}` runs |
 | `/benchmarks` | List + `/{name:path}/{returns,stats}` + `/compare/{portfolio}`. Returns and stats take optional `start` / `end` (inclusive) and carry `proxies_used`, `proxies_missing` (no price file: counts as a 0% return at full weight) and `proxies_left_out` (a file but no price in the window: dropped, the others scaled up); either of the last two non-empty means the numbers are not the recipe's |
 | `/demo` | `POST /reset`: empty `data_demo/` (sector betas kept; everything else goes, agent reports and summaries and job settings included) and seed it again, metrics included. A symlinked `data_demo` is refused (400). Takes no data-dir dependency, so `X-Data-Dir` is ignored and the live dataset can't be reached; the data-dir allowlist still applies to `data_demo`. Body must be JSON `{"confirm": true}` (blocks cross-site triggering). Rate-limited; one reset at a time. Synchronous, under a second |
+| `/wealth` | `GET /presets` (forward-looking default, then historical regimes, each with returns, vols and correlations); `POST /projection?portfolio=&group=` (retirement projection: contributions until retirement, then fixed spending in today's dollars; Monte Carlo or deterministic periods; flat tax) |
 | `/groups` | CRUD + atomic `/members` replace; per-member add/remove |
 | `/trades` | List (with `?portfolio_name=` filter), record |
 | `/agents` | `/kinds`, `/{kind}/sessions`, message / prime / history / end |

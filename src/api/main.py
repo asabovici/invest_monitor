@@ -31,6 +31,7 @@ from src.api.routers import (
     summaries,
     trades,
     trading_graph,
+    wealth,
 )
 
 app = FastAPI(
@@ -87,6 +88,7 @@ app.include_router(summaries.router)
 app.include_router(trading_graph.router)
 app.include_router(production.router)
 app.include_router(demo.router)
+app.include_router(wealth.router)
 
 
 @app.get("/health", tags=["meta"])

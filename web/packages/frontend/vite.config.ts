@@ -83,7 +83,7 @@ export default defineConfig({
     proxy: Object.fromEntries(
       ['/dashboard', '/exposure', '/risk', '/income', '/performance', '/portfolios', '/prices', '/reports',
        '/scenarios', '/benchmarks', '/groups', '/trades', '/assets', '/agents',
-       '/summaries', '/production', '/trading-graph', '/demo', '/health']
+       '/summaries', '/production', '/trading-graph', '/demo', '/wealth', '/health']
         .map((p) => [p, { target: process.env.VITE_API_URL ?? 'http://127.0.0.1:8000', changeOrigin: true }]),
     ),
   },
