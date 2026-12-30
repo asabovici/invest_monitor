@@ -1,6 +1,6 @@
 # Streamlit to Rayfin app: parity checklist
 
-Rows come from the spec's "Screen inventory to deliver". Status after plan 2e
+Rows come from the spec's "Screen inventory to deliver". Status after plan 2f
 (2026-12-29). `plan N` says which later plan owns the work.
 
 ## Verified in plan 2 (Trades)
@@ -74,6 +74,31 @@ Streamlit's figures are the outlier. SCHAB total return was not compared with St
 
 - Firefox and Safari: only Chromium was used.
 - Every portfolio: screens were swept for SCHAB and All only.
+
+## Verified in plan 2f (demo reset)
+
+Run in headless Chromium against a scratch folder holding copies of the demo as both `data` and `data_demo`.
+`data/` and `data_demo/` were checksummed before and after and did not change. 22 checks, passing on two runs:
+
+- Live shows no demo button. Under Demo, "Reset demo data" opens a confirmation naming what goes; Cancel closes it
+  and nothing is posted.
+- With a group added and selected, Reset sends one `POST /demo/reset` with `{"confirm":true}`; the scope goes to All,
+  the group leaves the rail, the three demo portfolios are listed, Attribution on Demo Brokerage draws, and the
+  scratch `data` is untouched.
+- With every demo portfolio deleted the button reads "Set up demo data" and rebuilds in one click, no confirmation.
+- Unreachable API: "isn't responding … invest-monitor serve", button usable again; a 500 shows the server's message;
+  switching dataset clears it. No overflow at 400 px; no page errors.
+
+Security review (automated, after the rail commit), all fixed with tests: the endpoint needed a JSON body (an empty
+POST could be sent by any web page), the data-dir allowlist now applies to `data_demo`, the endpoint is rate-limited,
+and resets don't overlap. **Not fixed, pre-existing:** `POST /production/run-due` and
+`POST /production/jobs/{name}/run` also take no body, so a web page could trigger them the same way.
+
+**Test suite against a freshly seeded demo** (scratch copy of the code, demo seeded into an empty folder with the
+sector betas copied in): one test fails that passes on today's demo, `tests/services/test_performance.py::
+test_start_trims_the_window`. Seeded prices start two years before the seed day (2025-01-23 when run on
+2026-12-29), so the test's fixed start of 2025-01-01 trims nothing. The suite still reads the real `data_demo/`, so
+a reset from the app changes what it sees.
 
 ## Verified in plan 2e (benchmarks on Attribution, Prices screen)
 
@@ -164,7 +189,7 @@ position to an empty portfolio shows it in the sidebar after a reload.
 
 | Feature | Streamlit | New app | Status |
 |---|---|---|---|
-| Dataset switch (live/demo) | app.py:441-471 | rail "Dataset" | ported, verified (seed/reset: todo, plan 2) |
+| Dataset switch (live/demo) | app.py:441-471 | rail "Dataset" | ported, verified (plan 2f): "Reset demo data" under Demo with a confirmation, "Set up demo data" when the demo has no portfolios. **Behaviour changes:** seeding now calculates the daily metrics (Streamlit, CLI and app), a reset keeps the stored sector betas, and switching to Demo never seeds (Streamlit seeds on switch) |
 | Open saved portfolio | 480-487 | rail "Scope" | ported, verified |
 | Import portfolio from CSV | 489-499 | `views/Portfolios.tsx` | ported, verified (plan 2c); **behaviour changes:** the whole file is validated first (row-numbered 400, nothing written), a repeated ticker, zero or negative quantity, a negative cost and a header-only file are refused, a blank Sector or Currency keeps the stored value, and the app asks before replacing an existing portfolio (the CLI and Streamlit still replace without asking) |
 | New empty portfolio | 501-520 | `views/Portfolios.tsx` | ported, verified (plan 2b); a name with `/` or `\`, or `.`/`..`, or over 64 characters, is refused |
