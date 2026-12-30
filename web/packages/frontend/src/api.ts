@@ -603,3 +603,19 @@ export const setGroupMembers = async (name: string, portfolios: string[], dataDi
 /** Portfolios are not touched, only the group and its memberships. */
 export const deleteGroup = async (name: string, dataDir?: string) =>
   del<void>(`/groups/${seg(name)}`, dataDir)
+
+// ── Demo dataset ──────────────────────────────────────────────────────────
+
+/** What a demo reset rebuilt (`POST /demo/reset`). */
+export interface DemoResetResult {
+  portfolios: string[]
+  metric_days: number
+  /** Files left in place: the sector betas, when they exist. */
+  kept: string[]
+}
+
+/** Empty the demo dataset (sector betas kept) and seed it again, metrics
+ *  included. Always acts on `data_demo/`: no data dir is sent, and the server
+ *  ignores one anyway, so this can't reach the live dataset. The JSON body is
+ *  required: it keeps cross-site pages from triggering a reset. */
+export const resetDemo = () => post<DemoResetResult>('/demo/reset', { confirm: true })

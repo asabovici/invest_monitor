@@ -135,10 +135,10 @@ def demo_seed(reset):
 
 @demo.command("reset")
 def demo_reset():
-    """Delete the data_demo/ directory entirely."""
+    """Delete data_demo/ except the stored sector betas."""
     from src import demo as demo_data
     demo_data.reset()
-    click.echo(f"Removed {demo_data.DEMO_DATA_DIR}/.")
+    click.echo(f"Emptied {demo_data.DEMO_DATA_DIR}/ (kept: {', '.join(demo_data.KEPT_ON_RESET)}).")
 
 
 @cli.group()

@@ -63,6 +63,16 @@ def data_dir_dep(
     value must appear in the list; otherwise the dep raises a 400.
     """
     resolved = x_data_dir or _server_default_data_dir()
+    ensure_data_dir_allowed(resolved)
+    return resolved
+
+
+def ensure_data_dir_allowed(resolved: str) -> None:
+    """Raise a 400 if an allowlist is configured and ``resolved`` is not on it.
+
+    Used by ``data_dir_dep`` and by routes with a fixed data dir (``/demo``),
+    so a server set up to keep away from a folder stays away from it.
+    """
     allowed = _allowed_data_dirs()
     if allowed is not None and resolved not in allowed:
         raise HTTPException(
@@ -73,4 +83,3 @@ def data_dir_dep(
                 f"the X-Data-Dir header."
             ),
         )
-    return resolved

@@ -8,10 +8,16 @@ from typing import List, Tuple
 import numpy as np
 import pandas as pd
 
+from src.attribution import AttributionEngine
 from src.database import Database
 from src.models import Asset, AssetType, Portfolio, Position
 
 DEMO_DATA_DIR = "data_demo"
+
+# Files a reset leaves in place. Sector betas are 20 years of sector ETF data
+# from Yahoo Finance (read by Streamlit's Stress tab): market data, not demo
+# data, and they can't be rebuilt offline.
+KEPT_ON_RESET: tuple[str, ...] = ("sector_betas.parquet",)
 
 # Each row: (ticker, name, asset_type, sector, qty, cost_basis,
 #            income_rate, payment_frequency).
@@ -47,9 +53,31 @@ def is_seeded(db: Database) -> bool:
 
 
 def reset(data_dir: str = DEMO_DATA_DIR) -> None:
-    """Delete the demo data directory and start fresh on the next call."""
-    if os.path.isdir(data_dir):
-        shutil.rmtree(data_dir)
+    """Empty the demo data directory, except ``KEPT_ON_RESET``, so the next
+    ``seed()`` starts fresh. A missing directory is left missing.
+
+    A demo folder that is a symbolic link is refused: emptying it would empty
+    whatever it points to, which could be the live dataset. Links *inside* the
+    folder are removed, never followed.
+
+    Raises:
+        ValueError: ``data_dir`` is a symbolic link.
+    """
+    if os.path.islink(os.path.normpath(data_dir)):
+        raise ValueError(
+            f"{data_dir} is a symbolic link; refusing to reset it, since that would "
+            "empty the folder it points to."
+        )
+    if not os.path.isdir(data_dir):
+        return
+    for entry in os.listdir(data_dir):
+        if entry in KEPT_ON_RESET:
+            continue
+        path = os.path.join(data_dir, entry)
+        if os.path.isdir(path) and not os.path.islink(path):
+            shutil.rmtree(path)
+        else:
+            os.remove(path)
 
 
 def seed(data_dir: str = DEMO_DATA_DIR, with_prices: bool = True) -> Database:
@@ -57,9 +85,16 @@ def seed(data_dir: str = DEMO_DATA_DIR, with_prices: bool = True) -> Database:
 
     Idempotent: if the directory already has portfolios, returns the existing
     Database without overwriting. Call `reset()` first to force a re-seed.
+
+    With prices, the daily metrics are calculated too, so every screen that
+    reads stored metrics (performance, attribution) works straight away.
     """
     db = Database(data_dir)
     if is_seeded(db):
+        # A seed whose metrics step failed left portfolios but no metrics;
+        # finish it, so the screens that read stored metrics work.
+        if with_prices and db.get_daily_portfolio_metrics().empty:
+            AttributionEngine(db).refresh_all()
         return db
 
     # ── Assets ────────────────────────────────────────────────────────────────
@@ -138,5 +173,8 @@ def seed(data_dir: str = DEMO_DATA_DIR, with_prices: bool = True) -> Database:
         },
         sector_weightings={},
     )
+
+    if with_prices:
+        AttributionEngine(db).refresh_all()
 
     return db
