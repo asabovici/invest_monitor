@@ -17,6 +17,7 @@ from src.api.routers import (
     assets,
     benchmarks,
     dashboard,
+    demo,
     exposure,
     groups,
     income,
@@ -85,6 +86,7 @@ app.include_router(agents.router)
 app.include_router(summaries.router)
 app.include_router(trading_graph.router)
 app.include_router(production.router)
+app.include_router(demo.router)
 
 
 @app.get("/health", tags=["meta"])
