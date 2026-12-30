@@ -147,3 +147,12 @@ def test_refresh_metrics_with_no_assets(tmp_path) -> None:
     assert isinstance(summary, dict)
     # The summary shape may vary; we only care that we got something back.
     assert "security_rows" in summary or summary == {}
+
+
+def test_refresh_fund_holdings_job_is_registered_weekly() -> None:
+    import importlib
+    import src.production as prod_mod
+
+    real = importlib.reload(prod_mod)
+    job = real.JOB_REGISTRY["refresh_fund_holdings"]
+    assert job["interval_minutes"] == 60 * 24 * 7

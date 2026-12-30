@@ -21,6 +21,7 @@ dependencies = [
     "langchain-core",
     "fastapi",
     "uvicorn",
+    "edgartools>=6.8.0",
 ]
 
 [project.optional-dependencies]
