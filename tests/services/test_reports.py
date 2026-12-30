@@ -119,3 +119,37 @@ def test_attribution_top_contributors_have_positive_sums() -> None:
 def test_attribution_unknown_portfolio_raises() -> None:
     with pytest.raises(ValueError):
         attribution(DEMO, "does-not-exist")
+
+
+def _compound(daily):
+    acc, peak, worst = 1.0, 1.0, 0.0
+    for r in daily:
+        acc *= 1 + (r or 0.0)
+        peak = max(peak, acc)
+        worst = min(worst, acc / peak - 1)
+    return acc - 1, worst
+
+
+def test_attribution_window_return_is_anchored_at_start() -> None:
+    """With a start, the headline return and drawdown cover that window only,
+    matching the line the screen draws from the window's daily returns."""
+    whole = attribution(DEMO, PORTFOLIO)
+    mid = whole.dates[len(whole.dates) // 2]
+    window = attribution(DEMO, PORTFOLIO, start=mid)
+    expected_return, expected_dd = _compound(window.daily_returns)
+    assert window.cumulative_return == pytest.approx(expected_return, abs=1e-9)
+    assert window.max_drawdown == pytest.approx(expected_dd, abs=1e-9)
+    assert window.cumulative_return != pytest.approx(whole.cumulative_return, abs=1e-6)
+
+
+def test_attribution_without_start_is_unchanged() -> None:
+    """All history keeps the persisted since-inception figures."""
+    import pandas as pd
+
+    from src.services._db import _get_db
+
+    m = _get_db(DEMO).get_daily_portfolio_metrics(portfolio_name=PORTFOLIO)
+    m = m.sort_values("date")
+    report = attribution(DEMO, PORTFOLIO)
+    assert report.cumulative_return == pytest.approx(float(m["cum_return"].dropna().iloc[-1]))
+    assert report.max_drawdown == pytest.approx(float(m["max_drawdown"].dropna().min()))

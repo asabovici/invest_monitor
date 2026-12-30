@@ -80,3 +80,26 @@ def test_collect_endpoint_unknown_portfolio_404(client: TestClient, tmp_path) ->
         headers=headers,
     )
     assert r.status_code == 404
+
+
+def test_price_returns_demo(client: TestClient) -> None:
+    r = client.get("/prices/returns", params={"tickers": "ACME"}, headers=DEMO_HEADERS)
+    assert r.status_code == 200
+    body = r.json()
+    n = len(body["dates"])
+    assert n > 1
+    assert len(body["prices"]["ACME"]) == n
+    assert len(body["daily_returns"]["ACME"]) == n
+    assert len(body["cumulative_returns"]["ACME"]) == n
+    assert body["missing"] == []
+
+
+def test_price_returns_too_many_tickers_400(client: TestClient) -> None:
+    tickers = ",".join(f"T{i}" for i in range(21))
+    r = client.get("/prices/returns", params={"tickers": tickers}, headers=DEMO_HEADERS)
+    assert r.status_code == 400
+
+
+def test_price_returns_bad_ticker_400(client: TestClient) -> None:
+    r = client.get("/prices/returns", params={"tickers": "a/b"}, headers=DEMO_HEADERS)
+    assert r.status_code == 400

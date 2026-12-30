@@ -259,6 +259,22 @@ export interface PerformanceReport {
   excluded: string[]
 }
 
+export interface PriceReturns {
+  tickers: string[]
+  dates: string[]
+  /** Per ticker, index-for-index with `dates`; null where there is no sample. */
+  prices: Record<string, (number | null)[]>
+  daily_returns: Record<string, (number | null)[]>
+  /** 0 at each ticker's first price in the window. */
+  cumulative_returns: Record<string, (number | null)[]>
+  /** Requested tickers with no stored price in the window. */
+  missing: string[]
+}
+
+/** At most 20 tickers (the API answers 400 above that). */
+export const fetchPriceReturns = (tickers: string[], start: string | null, dataDir?: string) =>
+  get<PriceReturns>(`/prices/returns${qs({ tickers: tickers.join(','), start })}`, dataDir)
+
 export const fetchPerformance = (
   dataDir?: string, portfolio?: string | null, start?: string | null,
   group?: string | null,
@@ -283,11 +299,60 @@ export interface AttributionReport {
   top_detractors: AttributionContributor[]
 }
 
-export const fetchAttribution = async (portfolio: string, dataDir?: string, topN = 10) =>
+/** `start` (YYYY-MM-DD) trims the window; omit it for all recorded history. */
+export const fetchAttribution = async (
+  portfolio: string, dataDir?: string, topN = 10, start?: string | null,
+) =>
   get<AttributionReport>(
-    `/reports/attribution/${seg(portfolio)}${qs({ top_n: topN })}`,
+    `/reports/attribution/${seg(portfolio)}${qs({ top_n: topN, start })}`,
     dataDir,
   )
+
+// ── Benchmarks ───────────────────────────────────────────────────────────────
+
+export interface BenchmarkInfo {
+  name: string
+  description: string
+  weights: Record<string, number>
+}
+
+/** Which of the recipe's tickers had prices. Either non-empty list means the
+ *  numbers are not the recipe's. */
+interface BenchmarkCoverage {
+  proxies_used: string[]
+  /** No price file: counts as a 0% return at its full weight. */
+  proxies_missing: string[]
+  /** A file but no price in the window: dropped, the others scaled up. */
+  proxies_left_out: string[]
+}
+
+export interface BenchmarkReturns extends BenchmarkCoverage {
+  name: string
+  dates: string[]
+  daily_returns: number[]
+  /** 0 at the first date. */
+  cumulative_returns: number[]
+}
+
+export interface BenchmarkStats extends BenchmarkCoverage {
+  name: string
+  period_return: number | null
+  vol_annualised: number | null
+  max_drawdown: number | null
+}
+
+export const fetchBenchmarks = () => get<BenchmarkInfo[]>('/benchmarks')
+
+// Names such as "60/40 Classic" contain a slash; seg() encodes it and the
+// route's {name:path} converter takes it back.
+// `start` and `end` (inclusive) bound the window.
+export const fetchBenchmarkReturns = async (
+  name: string, start: string | null, end: string | null, dataDir?: string,
+) => get<BenchmarkReturns>(`/benchmarks/${seg(name)}/returns${qs({ start, end })}`, dataDir)
+
+export const fetchBenchmarkStats = async (
+  name: string, start: string | null, end: string | null, dataDir?: string,
+) => get<BenchmarkStats>(`/benchmarks/${seg(name)}/stats${qs({ start, end })}`, dataDir)
 
 /** Shared by every request that is not a GET. `body` is omitted for a
  *  DELETE. A 204, or any empty body, resolves to `undefined` rather than

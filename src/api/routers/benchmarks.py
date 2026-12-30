@@ -39,9 +39,10 @@ def get_benchmark_returns(
     name: str,
     data_dir: Annotated[str, Depends(data_dir_dep)],
     start: Annotated[date | None, Query()] = None,
+    end: Annotated[date | None, Query(description="ISO date; window end inclusive.")] = None,
 ) -> BenchmarkReturnsSeries:
     """Daily + cumulative returns for one benchmark. 404 if unknown."""
-    return benchmarks_service.benchmark_returns(data_dir, name, start=start)
+    return benchmarks_service.benchmark_returns(data_dir, name, start=start, end=end)
 
 
 @router.get("/{name:path}/stats", response_model=BenchmarkStats)
@@ -49,9 +50,10 @@ def get_benchmark_stats(
     name: str,
     data_dir: Annotated[str, Depends(data_dir_dep)],
     start: Annotated[date | None, Query()] = None,
+    end: Annotated[date | None, Query(description="ISO date; window end inclusive.")] = None,
 ) -> BenchmarkStats:
     """Period return, annualised vol, max drawdown. 404 if unknown."""
-    return benchmarks_service.benchmark_stats(data_dir, name, start=start)
+    return benchmarks_service.benchmark_stats(data_dir, name, start=start, end=end)
 
 
 @router.get(

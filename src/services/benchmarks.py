@@ -5,6 +5,8 @@ Slice 5 of the API refactor — see API_REFACTOR_PLAN.md §5.
 
 from __future__ import annotations
 
+import os
+
 from datetime import date
 from typing import Iterable
 
@@ -23,6 +25,7 @@ from src.benchmarks import (
     benchmark_stats as _bench_stats,
 )
 from src.services._db import _get_db
+from src.services.tickers import price_path
 
 
 # ── Catalogue ────────────────────────────────────────────────────────────────
@@ -53,25 +56,76 @@ def _series_to_lists(series: pd.Series) -> tuple[list[date], list[float]]:
     return dates, values
 
 
+def _price_file_state(
+    data_dir: str, ticker: str, start_str: str | None, end_str: str | None,
+) -> str:
+    """``"used"`` (a price in the window), ``"left_out"`` (a file, but no price in
+    the window) or ``"missing"`` (no price file at all).
+
+    Read from the price file itself: ``Database.get_historical_prices`` fills a
+    ticker with no file with a constant 1.0, which would look like data.
+    """
+    path = price_path(data_dir, ticker)
+    if path is None or not os.path.exists(path):
+        return "missing"
+    prices = pd.read_parquet(path)
+    if "price" not in prices.columns:
+        return "missing"
+    idx = pd.to_datetime(prices.index)
+    keep = prices["price"].notna().to_numpy()
+    if start_str:
+        keep &= (idx >= pd.Timestamp(start_str))
+    if end_str:
+        keep &= (idx <= pd.Timestamp(end_str))
+    return "used" if keep.any() else "left_out"
+
+
+def _proxy_coverage(
+    bench, data_dir: str, start_str: str | None, end_str: str | None = None,
+) -> tuple[list[str], list[str], list[str]]:
+    """Split the recipe's proxies by how the benchmark maths treats them.
+
+    - used: has prices in the window.
+    - missing: no price file. The database fills it with a constant price, so
+      it counts as a 0% return at its full weight.
+    - left out: a file, but no price in the window. It drops out and the other
+      proxies' weights are scaled up.
+    """
+    state = {t: _price_file_state(data_dir, t, start_str, end_str) for t in bench.proxies}
+    pick = lambda s: [t for t in bench.proxies if state[t] == s]  # noqa: E731
+    return pick("used"), pick("missing"), pick("left_out")
+
+
 def benchmark_returns(
     data_dir: str,
     benchmark_name: str,
     start: date | str | None = None,
+    end: date | str | None = None,
 ) -> BenchmarkReturnsSeries:
-    """Daily + cumulative returns for a benchmark, optionally from ``start``."""
+    """Daily + cumulative returns for a benchmark, optionally from ``start`` to ``end``.
+
+    ``end`` (inclusive) lets a caller stop at a portfolio's last recorded day, so
+    a benchmark refreshed more recently than the metrics is not compared over a
+    longer window.
+    """
     bench = _resolve_benchmark(benchmark_name)
     db = _get_db(data_dir)
     start_str = start.isoformat() if isinstance(start, date) else start
-    daily = _bench_daily(bench, db, start_date=start_str)
+    end_str = end.isoformat() if isinstance(end, date) else end
+    daily = _bench_daily(bench, db, start_date=start_str, end_date=end_str)
     cum = (1.0 + daily).cumprod() - 1.0 if not daily.empty else daily
 
     dates_d, daily_vals = _series_to_lists(daily)
     _, cum_vals = _series_to_lists(cum)
+    used, missing, left_out = _proxy_coverage(bench, data_dir, start_str, end_str)
     return BenchmarkReturnsSeries(
         name=bench.name,
         dates=dates_d,
         daily_returns=daily_vals,
         cumulative_returns=cum_vals,
+        proxies_used=used,
+        proxies_missing=missing,
+        proxies_left_out=left_out,
     )
 
 
@@ -79,17 +133,26 @@ def benchmark_stats(
     data_dir: str,
     benchmark_name: str,
     start: date | str | None = None,
+    end: date | str | None = None,
 ) -> BenchmarkStats:
-    """Period return, annualised vol, max drawdown for the named benchmark."""
+    """Period return, annualised vol, max drawdown for the named benchmark.
+
+    ``start`` and ``end`` (inclusive) bound the window, as in ``benchmark_returns``.
+    """
     bench = _resolve_benchmark(benchmark_name)
     db = _get_db(data_dir)
     start_str = start.isoformat() if isinstance(start, date) else start
-    stats = _bench_stats(bench, db, start_date=start_str)
+    end_str = end.isoformat() if isinstance(end, date) else end
+    stats = _bench_stats(bench, db, start_date=start_str, end_date=end_str)
+    used, missing, left_out = _proxy_coverage(bench, data_dir, start_str, end_str)
     return BenchmarkStats(
         name=bench.name,
         period_return=stats.get("period_return"),
         vol_annualised=stats.get("vol_annualised"),
         max_drawdown=stats.get("max_drawdown"),
+        proxies_used=used,
+        proxies_missing=missing,
+        proxies_left_out=left_out,
     )
 
 
