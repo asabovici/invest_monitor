@@ -134,3 +134,37 @@ def test_a_currency_of_spaces_is_refused_and_padding_is_stripped(cls, extra) -> 
     with pytest.raises(ValidationError):
         cls(currency="   ", **extra)
     assert cls(currency=" EUR ", **extra).currency == "EUR"
+
+
+def test_identifiers_are_normalised_and_stored(tmp_path) -> None:
+    d = str(tmp_path)
+    row = create_asset(d, CreateAssetRequest(
+        ticker="AAPL", name="Apple", asset_type="Stock", cusip="037833100", isin="us0378331005"))
+    assert (row.cusip, row.isin, row.edgar_id) == ("037833100", "US0378331005", None)
+
+
+def test_update_with_empty_isin_clears_it(tmp_path) -> None:
+    d = str(tmp_path)
+    create_asset(d, CreateAssetRequest(ticker="AAPL", name="Apple", asset_type="Stock", isin="US0378331005"))
+    row = update_asset(d, "AAPL", UpdateAssetRequest(isin=""))
+    assert row.isin is None
+
+
+def test_bad_isin_check_digit_is_a_value_error() -> None:
+    with pytest.raises(ValueError, match="check digit"):
+        CreateAssetRequest(ticker="AAPL", name="Apple", asset_type="Stock", isin="US0378331006")
+
+
+def test_duplicate_isin_already_exists(tmp_path) -> None:
+    d = str(tmp_path)
+    create_asset(d, CreateAssetRequest(ticker="AAPL", name="Apple", asset_type="Stock", isin="US0378331005"))
+    with pytest.raises(ValueError, match="already exists"):
+        create_asset(d, CreateAssetRequest(ticker="AAPL2", name="Apple 2", asset_type="Stock", isin="us0378331005"))
+
+
+def test_edgar_id_only_for_etf_and_fund(tmp_path) -> None:
+    d = str(tmp_path)
+    with pytest.raises(ValueError, match="only for ETF and Fund"):
+        create_asset(d, CreateAssetRequest(ticker="AAPL", name="Apple", asset_type="Stock", edgar_id="S000002848"))
+    row = create_asset(d, CreateAssetRequest(ticker="VTI", name="V", asset_type="ETF", edgar_id="s000002848"))
+    assert row.edgar_id == "S000002848"

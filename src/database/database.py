@@ -34,7 +34,7 @@ class Database:
         os.makedirs(os.path.join(self.data_dir, PRICES_DIR), exist_ok=True)
 
         defaults = {
-            self._assets_path(): ["ticker", "name", "asset_type", "currency", "sector", "income_rate", "payment_frequency"],
+            self._assets_path(): ["ticker", "name", "asset_type", "currency", "sector", "income_rate", "payment_frequency", "cusip", "isin", "edgar_id"],
             self._constituents_path(): ["parent_ticker", "constituent_ticker", "weight"],
             self._portfolios_path(): ["name", "created_at"],
             self._positions_path(): ["portfolio_name", "ticker", "quantity", "cost_basis"],
@@ -128,8 +128,19 @@ class Database:
 
     # ── Assets ─────────────────────────────────────────────────────────────────
 
+    _IDENTIFIER_COLUMNS = ("cusip", "isin", "edgar_id")
+
     def add_asset(self, asset: Asset):
+        """Upsert an asset. An identifier left at ``None`` keeps the stored value."""
         assets_df = pd.read_parquet(self._assets_path())
+        stored = assets_df[assets_df["ticker"] == asset.ticker]
+        ids = {}
+        for col in self._IDENTIFIER_COLUMNS:
+            value = getattr(asset, col)
+            if value is None and not stored.empty:
+                old = stored.iloc[0][col]
+                value = None if pd.isna(old) else str(old)
+            ids[col] = value
         assets_df = assets_df[assets_df["ticker"] != asset.ticker]
         new_row = pd.DataFrame([{
             "ticker": asset.ticker,
@@ -139,6 +150,7 @@ class Database:
             "sector": asset.sector,
             "income_rate": float(asset.income_rate or 0.0),
             "payment_frequency": int(asset.payment_frequency or 1),
+            **ids,
         }])
         pd.concat([assets_df, new_row], ignore_index=True).to_parquet(self._assets_path(), index=False)
 
@@ -178,6 +190,9 @@ class Database:
                 Constituent(ticker=str(c.constituent_ticker), weight=float(c.weight))
                 for c in mine.itertuples()
             ],
+            cusip=row["cusip"],
+            isin=row["isin"],
+            edgar_id=row["edgar_id"],
         )
 
     def get_all_tickers(self) -> List[str]:
@@ -526,10 +541,23 @@ class Database:
             )
         else:
             df["payment_frequency"] = 1
+        for col in self._IDENTIFIER_COLUMNS:
+            if col not in df.columns:
+                df[col] = None
+            df[col] = df[col].astype(object).where(df[col].notna() & (df[col] != ""), None)
         return df
 
     def update_assets_direct(self, assets_df: pd.DataFrame) -> None:
-        """Overwrite the assets table with the supplied DataFrame."""
+        """Overwrite the assets table with the supplied DataFrame.
+
+        Identifier columns absent from the frame are kept from the stored table by ticker.
+        """
+        missing = [c for c in self._IDENTIFIER_COLUMNS if c not in assets_df.columns]
+        if missing:
+            stored = self.get_all_assets().drop_duplicates("ticker").set_index("ticker")
+            assets_df = assets_df.copy()
+            for col in missing:
+                assets_df[col] = assets_df["ticker"].map(stored[col])
         assets_df.to_parquet(self._assets_path(), index=False)
 
     # ── Prices ─────────────────────────────────────────────────────────────────

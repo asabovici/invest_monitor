@@ -33,7 +33,8 @@ def test_create_returns_201_and_the_row(client: TestClient, headers) -> None:
     r = client.post("/assets", json={"ticker": "newco", "name": "New Co", "asset_type": "Stock"}, headers=headers)
     assert r.status_code == 201
     assert r.json() == {"ticker": "NEWCO", "name": "New Co", "asset_type": "Stock", "currency": "USD",
-                        "sector": "", "income_rate": 0.0, "payment_frequency": 1}
+                        "sector": "", "income_rate": 0.0, "payment_frequency": 1,
+                        "cusip": None, "isin": None, "edgar_id": None}
 
 
 @pytest.mark.parametrize("ticker", ["VTI", "vti"])
@@ -71,3 +72,17 @@ def test_patch_bad_input_is_422(client: TestClient, headers, body) -> None:
 ])
 def test_create_bad_input_is_422(client: TestClient, headers, body) -> None:
     assert client.post("/assets", json=body, headers=headers).status_code == 422
+
+
+def test_create_duplicate_isin_is_409(client: TestClient, headers) -> None:
+    body = {"name": "Apple", "asset_type": "Stock", "isin": "US0378331005"}
+    assert client.post("/assets", json={"ticker": "AAPL", **body}, headers=headers).status_code == 201
+    r = client.post("/assets", json={"ticker": "AAPL2", **body}, headers=headers)
+    assert r.status_code == 409
+
+
+def test_create_bad_isin_is_rejected(client: TestClient, headers) -> None:
+    r = client.post("/assets", json={"ticker": "AAPL", "name": "Apple", "asset_type": "Stock",
+                                     "isin": "US0378331006"}, headers=headers)
+    assert r.status_code in (400, 422)
+    assert "check digit" in r.text

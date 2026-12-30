@@ -41,7 +41,10 @@ def test_init_creates_empty_parquet_files(db, tmp_path):
 
 def test_init_assets_has_correct_columns(db, tmp_path):
     df = pd.read_parquet(os.path.join(str(tmp_path), "assets.parquet"))
-    assert list(df.columns) == ["ticker", "name", "asset_type", "currency", "sector"]
+    assert list(df.columns) == [
+        "ticker", "name", "asset_type", "currency", "sector",
+        "income_rate", "payment_frequency", "cusip", "isin", "edgar_id",
+    ]
     assert len(df) == 0
 
 
@@ -181,3 +184,31 @@ def test_no_sqlite3_in_collector_module():
     with open(src_path) as f:
         source = f.read()
     assert "sqlite3" not in source
+
+
+# --- identifiers ---
+
+def test_add_asset_without_identifiers_keeps_stored_ones(db):
+    db.add_asset(Asset("AAPL", AssetType.STOCK, "Apple", cusip="037833100", isin="US0378331005"))
+    db.add_asset(Asset("AAPL", AssetType.STOCK, "Apple"))
+    a = db.get_asset("AAPL")
+    assert (a.cusip, a.isin, a.edgar_id) == ("037833100", "US0378331005", None)
+
+
+def test_update_assets_direct_keeps_identifier_columns_missing_from_frame(db):
+    db.add_asset(Asset("VTI", AssetType.ETF, "Vanguard", cusip="922908769", isin="US9229087690", edgar_id="S000002848"))
+    frame = db.get_all_assets().drop(columns=["cusip", "isin", "edgar_id"])
+    frame.loc[0, "name"] = "Vanguard Total"
+    db.update_assets_direct(frame)
+    a = db.get_asset("VTI")
+    assert a.name == "Vanguard Total"
+    assert (a.cusip, a.isin, a.edgar_id) == ("922908769", "US9229087690", "S000002848")
+
+
+def test_get_asset_reads_identifiers(db):
+    db.add_asset(Asset("VTI", AssetType.ETF, "Vanguard", edgar_id="S000002848"))
+    db.add_asset(Asset("AAPL", AssetType.STOCK, "Apple"))
+    assert db.get_asset("VTI").edgar_id == "S000002848"
+    assert db.get_asset("AAPL").isin is None
+    df = db.get_all_assets().set_index("ticker")
+    assert df.loc["AAPL", "isin"] is None
