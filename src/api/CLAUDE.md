@@ -31,7 +31,8 @@ src/api/
 │   ├── scenarios.py
 │   ├── summaries.py
 │   ├── trades.py
-│   └── trading_graph.py
+│   ├── trading_graph.py
+│   └── wealth.py
 └── schemas/             # Back-compat re-export shim → src/services/schemas/
 ```
 
