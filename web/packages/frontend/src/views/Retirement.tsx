@@ -93,11 +93,18 @@ export function Retirement({ dataDir, portfolio, group }: Scope) {
     return () => { live = false }
   }, [dataDir, portfolio, group])
 
-  // Periods stay contiguous over 1..N+M: re-split evenly when the horizon moves.
+  // Periods stay contiguous over 1..N+M. When the horizon moves, keep the
+  // boundaries the user set (so a bad stretch stays at retirement) and only
+  // stretch or shrink the last period; re-split evenly only if they no longer fit.
   useEffect(() => {
-    setPeriods((ps) => (ps.length && ps[ps.length - 1].end !== horizon
-      ? splitEvenly(ps.length, horizon, ps.map((p) => p.returns))
-      : ps))
+    setPeriods((ps) => {
+      if (!ps.length || ps[ps.length - 1].end === horizon) return ps
+      const kept = ps.slice(0, -1)
+      if (kept.length && kept[kept.length - 1].end >= horizon) {
+        return splitEvenly(ps.length, horizon, ps.map((p) => p.returns))
+      }
+      return [...kept, { ...ps[ps.length - 1], end: horizon }]
+    })
   }, [horizon])
 
   const ready = spending !== null && returns && vols && corr && periods.length > 0

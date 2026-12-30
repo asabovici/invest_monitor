@@ -69,11 +69,34 @@ Streamlit's figures are the outlier. SCHAB total return was not compared with St
 - The dataset (live/demo) is not in the URL hash, so Back after a dataset switch can restore a scope that doesn't
   exist in the other dataset.
 - The Correlation note naming n/a tickers is hidden below 600 px with the grid.
+- The Dashboard snapshot files any asset type outside Cash, Bond, Fund, ETF and Stock as Stock, so the demo's two CDs
+  ($80,000) show as Stock on the Dashboard and Holdings. The Retirement screen reads the real type and is not affected.
 
 ## Not verified
 
 - Firefox and Safari: only Chromium was used.
 - Every portfolio: screens were swept for SCHAB and All only.
+
+## Verified in plan 2g (Retirement screen)
+
+Run in headless Chromium against a scratch folder holding copies of the demo; `data/` and `data_demo/` checksummed
+unchanged. 12 of 12:
+
+1. Loads under All: four headline cards, the band chart, and spending defaulted to a 4% before-tax withdrawal of the
+   scope's value after a 15% tax, rounded to $1,000.
+2. Tripling spending lowers survival (95% → 9%).
+3. Before tax switches the plan line from "Withdraws … before tax" to "Leaves … after tax".
+4. Retire in 0: retirement is this year, no mid-chart marker.
+5. The 1970s Stagflation preset sets the Stock return to 5.9.
+6. Editing a correlation cell sets its mirror.
+7. Deterministic with three periods and a −10% stretch over years 16–20: one line, no spending table.
+8. Changing the retirement length keeps the period boundaries (the bad stretch stays at 16–20) and only moves the
+   last period's end; a horizon shorter than the boundaries re-splits evenly without an error.
+9. "Show in today's dollars" shrinks the value at retirement.
+10. Scoped to Demo Cash & CDs, the starting value includes the $80,000 of CDs.
+11. No sideways overflow at 400 px; no page errors.
+
+Server timing on the live data: 10,000 runs × 80 years 0.75 s; the default 2,000 × 45 0.21 s.
 
 ## Verified in plan 2f (demo reset)
 
@@ -208,7 +231,7 @@ position to an empty portfolio shows it in the sidebar after a reload.
 | Risk comparison and drawdown across portfolios | 990-1039 | Risk (single portfolio) | partial: cross-portfolio comparison todo |
 | Income projection | 1040-1150 | Income | ported, verified |
 | Performance attribution | 1151-1382 | Attribution | ported, verified (plan 2e): period picker, benchmark overlays (dashed), benchmark stats, vs first benchmark. **Behaviour change:** a benchmark missing some of its tickers' prices is flagged (no price file: counts as 0%; a file with no price in the window: left out, the others scaled up), benchmarks run from the portfolio's first to its last recorded day in the window (Streamlit used the period start and the latest benchmark price), and the headline return and max drawdown cover the chosen period (they were since inception for every period). Group scope still shows "Pick a portfolio" |
-| Wealth projection (method, SWR, presets, correlation editor) | 1383-1979 | Projection | partial: needs service extraction (plan 2) |
+| Wealth projection (method, SWR, presets, correlation editor) | 1383-1979 | Retirement | ported, verified (plan 2g); reworked as a retirement test: contributions until a retirement date, then fixed spending in today's dollars (after or before a flat tax) instead of a % of today's value from year 1; one pool, no goal, no per-portfolio lines. Streamlit unchanged |
 | Agent chat: Risk, Wealth, Research, PM, CIO | 1980-2138 | none | todo (plan 3) |
 | Load past context; save summary; clear | 1995-2100 | none | todo (plan 3) |
 | Production: jobs, run due, enable, run one | 2158-2265 | none | todo (plan 3) |
