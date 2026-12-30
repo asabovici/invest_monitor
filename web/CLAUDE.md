@@ -67,6 +67,18 @@ has six empty portfolios, and scoping to one shows $0 on the Dashboard and a 400
 other three screens. A direct link to one still resolves — the filter only
 decides what the rail offers.
 
+## Dataset
+
+The rail's **Dataset** switches between `data` (Live) and `data_demo` (Demo) by
+changing the `X-Data-Dir` header; switching never writes. Under Demo the rail
+offers **Reset demo data** (`POST /demo/reset`), behind an inline confirmation
+that names what goes: the demo portfolios, anything added to them (portfolios,
+trades, groups) and the production run history; sector betas are kept. With no
+portfolios at all it reads **Set up demo data** and skips the confirmation.
+`resetDemo()` sends no data dir and the server ignores one, so it can't reach
+the live dataset. Afterwards the scope goes to All, the rail is refetched, and
+every screen remounts (a `Fragment` keyed by a reset counter wraps the views).
+
 ## Things that will bite you
 
 - **Every FastAPI router prefix must be listed in `vite.config.ts`.** A

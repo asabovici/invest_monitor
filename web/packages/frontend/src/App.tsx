@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState, type ReactNode } from 'react'
-import { fetchGroups, fetchPortfolios, type GroupInfo } from './api'
+import { Fragment, useCallback, useEffect, useState, type ReactNode } from 'react'
+import { ApiError, fetchGroups, fetchPortfolios, resetDemo, type GroupInfo } from './api'
 import { Attribution } from './views/Attribution'
 import { Correlation } from './views/Correlation'
 import { Dashboard } from './views/Dashboard'
@@ -168,6 +168,13 @@ export default function App() {
   const [groups, setGroups] = useState<GroupInfo[]>([])
   // Bumped after a portfolio is created or deleted so the rail list is fetched again.
   const [railTick, setRailTick] = useState(0)
+  // Every portfolio in the dataset, empty ones included: a demo with none
+  // offers "Set up" instead of "Reset". null until the list arrives.
+  const [portfolioCount, setPortfolioCount] = useState<number | null>(null)
+  // Bumped after a demo reset so every screen remounts and fetches again.
+  const [resetTick, setResetTick] = useState(0)
+  const [demoPhase, setDemoPhase] = useState<'idle' | 'confirm' | 'running'>('idle')
+  const [demoError, setDemoError] = useState<string | null>(null)
 
   // The rail's list comes from the cheap listing endpoint — no price reads,
   // so populating the selector costs nothing even on a scoped deep link.
@@ -179,9 +186,16 @@ export default function App() {
   useEffect(() => {
     let live = true
     fetchPortfolios(dataDir)
-      .then((ps) => live && setNames(
-        ps.filter((p) => p.position_count > 0).map((p) => p.name)))
-      .catch(() => live && setNames([]))
+      .then((ps) => {
+        if (!live) return
+        setNames(ps.filter((p) => p.position_count > 0).map((p) => p.name))
+        setPortfolioCount(ps.length)
+      })
+      .catch(() => {
+        if (!live) return
+        setNames([])
+        setPortfolioCount(null)
+      })
     fetchGroups(dataDir)
       .then((gs) => live && setGroups(gs))
       .catch(() => live && setGroups([]))
@@ -196,6 +210,8 @@ export default function App() {
   // stale name is a 404 on every screen. Switching datasets resets to All.
   const switchDataset = (dir: string) => {
     setDataDir(dir)
+    setDemoPhase('idle')
+    setDemoError(null)
     if (route.portfolio || route.group) go({ view: route.view, ...ALL })
   }
 
@@ -218,6 +234,28 @@ export default function App() {
     const now = routeFromHash()
     if (deleted && deleted === now.group) go({ view: now.view, ...ALL })
   }
+
+  // Reset (or first set up) the demo. Only the button writes; switching to
+  // Demo never does. Afterwards the scope goes back to All (a portfolio or
+  // group you added is gone), the rail is refetched and every screen remounts.
+  const runDemoReset = async () => {
+    setDemoPhase('running')
+    setDemoError(null)
+    try {
+      await resetDemo()
+      const now = routeFromHash()
+      if (now.portfolio || now.group) go({ view: now.view, ...ALL })
+      setRailTick((t) => t + 1)
+      setResetTick((t) => t + 1)
+    } catch (e) {
+      setDemoError(e instanceof ApiError && e.status === 0
+        ? 'The API isn’t responding. Start it with invest-monitor serve.'
+        : e instanceof Error ? e.message : String(e))
+    } finally {
+      setDemoPhase('idle')
+    }
+  }
+  const demoEmpty = portfolioCount === 0
 
   const scope = route.portfolio
   const group = route.group
@@ -272,6 +310,30 @@ export default function App() {
             </svg>Demo
           </button>
         </nav>
+
+        {dataDir === 'data_demo' && (
+          <div className="demoreset">
+            {demoPhase === 'confirm' ? (
+              <div role="group" aria-label="Confirm demo reset">
+                <p>
+                  Deletes the demo portfolios and anything you added to them (portfolios, trades,
+                  groups) and the production run history, then rebuilds the sample portfolios.
+                  Sector betas are kept.
+                </p>
+                <div className="demoactions">
+                  <button className="demobtn danger" onClick={runDemoReset}>Reset</button>
+                  <button className="demobtn" onClick={() => setDemoPhase('idle')}>Cancel</button>
+                </div>
+              </div>
+            ) : (
+              <button className="demobtn" disabled={demoPhase === 'running'}
+                      onClick={() => (demoEmpty ? runDemoReset() : setDemoPhase('confirm'))}>
+                {demoPhase === 'running' ? 'Resetting…' : demoEmpty ? 'Set up demo data' : 'Reset demo data'}
+              </button>
+            )}
+            {demoError && <p className="demoerror" role="alert">{demoError}</p>}
+          </div>
+        )}
       </aside>
 
       <main className="main">
@@ -285,6 +347,7 @@ export default function App() {
           <span className="sub num">{dataDir === 'data' ? 'Live dataset' : 'Demo dataset'}</span>
         </div>
 
+        <Fragment key={resetTick}>
         {route.view === 'dashboard' ? (
           <Dashboard {...props} />
         ) : route.view === 'holdings' ? (
@@ -319,6 +382,7 @@ export default function App() {
         ) : (
           <Income {...props} />
         )}
+        </Fragment>
       </main>
     </div>
   )
