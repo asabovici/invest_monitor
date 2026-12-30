@@ -39,6 +39,8 @@ export function Retirement({ dataDir, portfolio, group }: Scope) {
   const [m, setM] = useState(30)
   const [monthly, setMonthly] = useState(0)
   const [spending, setSpending] = useState<number | null>(null)
+  /** The scope's value couldn't be read, so there is no suggested amount. */
+  const [noDefault, setNoDefault] = useState(false)
   const [basis, setBasis] = useState<'after_tax' | 'before_tax'>('after_tax')
   const [tax, setTax] = useState(DEFAULT_TAX)
   const [inflation, setInflation] = useState(3)
@@ -87,9 +89,12 @@ export function Retirement({ dataDir, portfolio, group }: Scope) {
   useEffect(() => {
     let live = true
     setSpending(null)
+    setNoDefault(false)
+    setResult(null) // a result for the previous scope must not show under this one
     fetchDashboard(dataDir, portfolio, group)
       .then((d) => live && setSpending(Math.max(0, Math.round((d.market_value * 0.04 * (1 - DEFAULT_TAX / 100)) / 1000) * 1000)))
-      .catch(() => live && setSpending(0))
+      // Never fall back to $0: that would show a 100% survival nobody chose.
+      .catch(() => live && setNoDefault(true))
     return () => { live = false }
   }, [dataDir, portfolio, group])
 
@@ -129,7 +134,8 @@ export function Retirement({ dataDir, portfolio, group }: Scope) {
     const t = setTimeout(() => {
       fetchWealthProjection(body, { dataDir, portfolio, group })
         .then((r) => { if (mine === seq.current) { setResult(r); setError(null) } })
-        .catch((e) => { if (mine === seq.current) setError(errorOf(e)) })
+        // Drop the previous result: it answers settings the user has since changed.
+        .catch((e) => { if (mine === seq.current) { setResult(null); setError(errorOf(e)) } })
         .finally(() => { if (mine === seq.current) setBusy(false) })
     }, 400)
     return () => clearTimeout(t)
@@ -193,7 +199,7 @@ export function Retirement({ dataDir, portfolio, group }: Scope) {
           <div className="field">
             <label htmlFor="rt-spend">Spend per year (today’s $)</label>
             <input id="rt-spend" type="number" min={0} step={1000} value={spending ?? ''}
-                   disabled={spending === null}
+                   disabled={spending === null && !noDefault}
                    onChange={(e) => setSpending(clamp(+e.target.value, 0, 1e12))} />
           </div>
           <div className="field">
@@ -219,6 +225,11 @@ export function Retirement({ dataDir, portfolio, group }: Scope) {
             Show in today’s dollars
           </label>
         </div>
+        {spending === null && noDefault && (
+          <div className="note" style={{ paddingTop: 10 }}>
+            Couldn’t read this scope’s value to suggest an amount. Enter a spending amount to run the projection.
+          </div>
+        )}
         {r && (
           <div className="note" style={{ paddingTop: 10 }}>
             {basis === 'after_tax'
@@ -239,6 +250,7 @@ export function Retirement({ dataDir, portfolio, group }: Scope) {
         </div>
       )}
 
+      {!error && (<>
       <section className="card hero" style={{ opacity: busy && r ? 0.6 : 1, transition: 'opacity .15s' }}>
         {!r ? <div className="skeleton" style={{ height: 80 }} /> : (
           <div className="statrow">
@@ -306,6 +318,8 @@ export function Retirement({ dataDir, portfolio, group }: Scope) {
           </>
         )}
       </section>
+
+      </>)}
 
       {r && r.comparison.length > 0 && (
         <section className="card pad">
