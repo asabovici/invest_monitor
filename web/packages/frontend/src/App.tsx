@@ -12,6 +12,7 @@ import { Portfolios } from './views/Portfolios'
 import { Positions } from './views/Positions'
 import { Prices } from './views/Prices'
 import { Projection } from './views/Projection'
+import { Retirement } from './views/Retirement'
 import { Risk } from './views/Risk'
 import { SecurityMaster } from './views/SecurityMaster'
 import { Stress } from './views/Stress'
@@ -19,11 +20,11 @@ import { Trades } from './views/Trades'
 
 type View =
   | 'dashboard' | 'holdings' | 'performance' | 'prices' | 'attribution'
-  | 'exposure' | 'risk' | 'correlation' | 'stress' | 'projection' | 'income' | 'trades' | 'positions' | 'securities' | 'portfolios' | 'groups'
+  | 'exposure' | 'risk' | 'correlation' | 'stress' | 'projection' | 'retirement' | 'income' | 'trades' | 'positions' | 'securities' | 'portfolios' | 'groups'
 
 const VIEWS: View[] = [
   'dashboard', 'holdings', 'performance', 'prices', 'attribution', 'exposure', 'risk',
-  'correlation', 'stress', 'projection', 'income', 'trades', 'positions', 'securities', 'portfolios', 'groups',
+  'correlation', 'stress', 'projection', 'retirement', 'income', 'trades', 'positions', 'securities', 'portfolios', 'groups',
 ]
 
 /** The scope is one portfolio, one group, or neither (every portfolio — the
@@ -111,6 +112,10 @@ const NAV: { id: View; label: string; icon: ReactNode }[] = [
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
       <path d="M3 18c4-10 14-10 18 0" /><path d="M3 21h18" /><circle cx="21" cy="18" r="1.6" />
     </svg>) },
+  { id: 'retirement', label: 'Retirement', icon: (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+      <path d="M3 20V9l6 5 4-8 4 6 4-3v11z" /><path d="M13 6v14" strokeDasharray="2 2" />
+    </svg>) },
   { id: 'income', label: 'Income', icon: (
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
       <circle cx="12" cy="12" r="9" /><path d="M12 7v10M9.5 9.5h5M9.5 14.5h5" />
@@ -140,7 +145,7 @@ const NAV: { id: View; label: string; icon: ReactNode }[] = [
 const TITLES: Record<View, string> = {
   dashboard: 'Portfolio', holdings: 'Holdings', performance: 'Performance', prices: 'Prices',
   attribution: 'Attribution', exposure: 'Exposure', risk: 'Risk',
-  correlation: 'Correlation', stress: 'Stress test', projection: 'Projection', income: 'Income',
+  correlation: 'Correlation', stress: 'Stress test', projection: 'Projection', retirement: 'Retirement', income: 'Income',
   trades: 'Trades', positions: 'Positions', securities: 'Security master',
   portfolios: 'Portfolios', groups: 'Groups',
 }
@@ -369,6 +374,8 @@ export default function App() {
           <Stress {...props} />
         ) : route.view === 'projection' ? (
           <Projection {...props} />
+        ) : route.view === 'retirement' ? (
+          <Retirement {...props} />
         ) : route.view === 'trades' ? (
           <Trades key={`${dataDir}|${route.portfolio ?? ''}`} {...props} />
         ) : route.view === 'positions' ? (

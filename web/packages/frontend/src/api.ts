@@ -619,3 +619,74 @@ export interface DemoResetResult {
  *  ignores one anyway, so this can't reach the live dataset. The JSON body is
  *  required: it keeps cross-site pages from triggering a reset. */
 export const resetDemo = () => post<DemoResetResult>('/demo/reset', { confirm: true })
+
+// ── Retirement (wealth) projection ────────────────────────────────────────
+
+export const WEALTH_TYPES = ['Stock', 'ETF', 'Bond', 'Fund', 'Cash', 'CD'] as const
+export type WealthType = (typeof WEALTH_TYPES)[number]
+export type ByType = Record<WealthType, number>
+
+/** Assumptions per asset type, percent per year. */
+export interface WealthPreset {
+  name: string
+  description: string
+  returns_pct: ByType
+  vols_pct: ByType
+  correlations: Record<WealthType, ByType>
+}
+
+export interface WealthPeriod { start_year: number; end_year: number; returns_pct: ByType }
+
+export interface WealthProjectionRequest {
+  method: 'monte_carlo' | 'deterministic'
+  years_to_retirement: number
+  retirement_years: number
+  monthly_contribution: number
+  /** Yearly, in today's dollars, on `spending_basis`. */
+  spending: number
+  spending_basis: 'after_tax' | 'before_tax'
+  tax_rate_pct: number
+  inflation_pct: number
+  rebalance: boolean
+  num_simulations: number
+  returns_pct?: ByType
+  vols_pct?: ByType
+  correlations?: Record<WealthType, ByType>
+  periods?: WealthPeriod[]
+}
+
+export interface WealthBands { p10: number[]; p25: number[]; p50: number[]; p75: number[]; p90: number[] }
+
+/** Nominal dollars; rates are fractions 0–1. */
+export interface WealthProjection {
+  years: number[]
+  calendar_years: number[]
+  retirement_index: number
+  start_by_type: ByType
+  left_out: { ticker: string; account: string; reason: string }[]
+  spending: number
+  spending_before_tax: number
+  spending_after_tax: number
+  bands: WealthBands
+  survival: number
+  runs_out_year_index: number | null
+  runs_out_calendar_year: number | null
+  value_at_retirement: number
+  first_year_withdrawal: number
+  first_year_rate: number | null
+  milestones: ({ year_index: number; calendar_year: number } & Record<keyof WealthBands, number>)[]
+  comparison: {
+    fraction: number; spending: number; spending_before_tax: number; survival: number
+    median_end: number; p10_end: number; median_runs_out_year_index: number | null
+  }[]
+  correlations_adjusted: boolean
+}
+
+export const fetchWealthPresets = () => get<WealthPreset[]>('/wealth/presets')
+
+export const fetchWealthProjection = (
+  body: WealthProjectionRequest,
+  scope: { dataDir?: string; portfolio?: string | null; group?: string | null },
+) => post<WealthProjection>(
+  `/wealth/projection${qs({ portfolio: scope.portfolio, group: scope.group })}`, body, scope.dataDir,
+)

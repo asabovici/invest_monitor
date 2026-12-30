@@ -31,6 +31,7 @@ Only these paths consume tokens — everything else (reads, CRUD,
 - ``POST /production/metrics-refresh``
 - ``GET /risk`` (Monte Carlo, up to 60 years x 20,000 simulations)
 - ``POST /demo/reset`` (deletes and rebuilds the demo dataset)
+- ``POST /wealth/projection`` (up to 10,000 runs x 80 years)
 
 Client identification
 ---------------------
@@ -87,6 +88,8 @@ _EXACT_LIMITED_PATHS = frozenset({
     "/risk",
     # Deletes and rebuilds the demo dataset.
     "/demo/reset",
+    # Up to 10,000 runs x 80 years x 6 asset types.
+    "/wealth/projection",
 })
 
 _logger = logging.getLogger(__name__)
