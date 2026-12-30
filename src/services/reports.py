@@ -266,13 +266,23 @@ def attribution(
         None if pd.isna(v) else float(v) for v in portfolio_df["daily_return"].tolist()
     ]
 
-    # Cumulative return: prefer the persisted value at the end of window,
-    # falling back to compounding daily_return if missing.
-    cum_col = portfolio_df["cum_return"].dropna()
-    cumulative_return = float(cum_col.iloc[-1]) if not cum_col.empty else 0.0
-    # max_drawdown is persisted as a negative decimal (or 0); take the min.
-    max_dd_col = portfolio_df["max_drawdown"].dropna()
-    max_drawdown = float(max_dd_col.min()) if not max_dd_col.empty else 0.0
+    if start_str:
+        # A window: the persisted cum_return and max_drawdown run from the
+        # portfolio's inception, so re-anchor both at the window's first day by
+        # compounding its daily returns (the line the screen draws).
+        curve = (1.0 + portfolio_df["daily_return"].fillna(0.0)).cumprod()
+        cumulative_return = float(curve.iloc[-1] - 1.0)
+        # The peak starts at the window's opening value (1.0), so a loss on
+        # the first day counts as drawdown.
+        peak = curve.cummax().clip(lower=1.0)
+        max_drawdown = float(min((curve / peak - 1.0).min(), 0.0))
+    else:
+        # All history: the persisted since-inception figures at the window end.
+        cum_col = portfolio_df["cum_return"].dropna()
+        cumulative_return = float(cum_col.iloc[-1]) if not cum_col.empty else 0.0
+        # max_drawdown is persisted as a negative decimal (or 0); take the min.
+        max_dd_col = portfolio_df["max_drawdown"].dropna()
+        max_drawdown = float(max_dd_col.min()) if not max_dd_col.empty else 0.0
 
     # Contributors / detractors by total contribution_to_return over the window.
     top_contributors: list[AttributionContributor] = []
