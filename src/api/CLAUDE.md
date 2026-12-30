@@ -18,6 +18,7 @@ src/api/
 │   ├── agents.py
 │   ├── assets.py
 │   ├── dashboard.py
+│   ├── demo.py
 │   ├── exposure.py
 │   ├── income.py
 │   ├── risk.py
@@ -146,7 +147,7 @@ For network deployment combine three: `INVEST_MONITOR_API_KEY=<secret>`,
 `RateLimitMiddleware` token-buckets the long-running endpoints so a
 single authenticated client can't exhaust the worker pool by hammering
 `/prices/collect`, `/production/jobs/<name>/run`, `/production/run-due`,
-or `/production/metrics-refresh`. Anything else (reads, CRUD, exempt
+`/production/metrics-refresh`, `/risk` or `/demo/reset`. Anything else (reads, CRUD, exempt
 paths) is unlimited.
 
 - **Config:** `INVEST_MONITOR_RATE_LIMIT="N/seconds"` (e.g. `10/60`) or

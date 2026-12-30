@@ -14,6 +14,8 @@ from src import demo as demo_data
 from src.services._db import _get_db, reset_db_cache
 from src.services.schemas.demo import DemoResetResult
 
+DEMO_DATA_DIR = demo_data.DEMO_DATA_DIR
+
 # One reset at a time per process: two interleaved resets would delete files
 # the other is seeding.
 _reset_lock = threading.Lock()
@@ -47,4 +49,4 @@ def reset_demo(data_dir: str = demo_data.DEMO_DATA_DIR) -> DemoResetResult:
     )
 
 
-__all__ = ["reset_demo"]
+__all__ = ["DEMO_DATA_DIR", "reset_demo"]
