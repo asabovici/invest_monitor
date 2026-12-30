@@ -48,13 +48,13 @@ def _fetch_and_store(db: Database, client: Any, ticker: str, edgar_id: str | Non
     """Returns (status, snapshot, message). Status: ok | unchanged | not_found | error."""
     try:
         snap = client.fetch_latest(ticker, edgar_id)
-    except Exception as exc:  # network and parsing errors are reported, not raised
+        if snap is None:
+            return "not_found", None, ""
+        if snap.filing_id in _stored_filings(db, ticker):
+            return "unchanged", snap, ""
+        db.save_fund_holdings(ticker, snap.as_of_date, snap.holdings, source="edgar", filing_id=snap.filing_id)
+    except Exception as exc:  # fetch, parse and save errors are reported, not raised
         return "error", None, str(exc)
-    if snap is None:
-        return "not_found", None, ""
-    if snap.filing_id in _stored_filings(db, ticker):
-        return "unchanged", snap, ""
-    db.save_fund_holdings(ticker, snap.as_of_date, snap.holdings, source="edgar", filing_id=snap.filing_id)
     return "ok", snap, ""
 
 

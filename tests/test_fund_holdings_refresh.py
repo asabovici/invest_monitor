@@ -139,3 +139,25 @@ def test_backfill_skips_isin_on_other_asset(tmp_path):
     res = backfill_identifiers(db)
     assert res["filled"] == []
     assert res["ambiguous"] == {"AAPL": ["US0378331005"]}
+
+
+def test_save_failure_is_recorded_and_others_continue(tmp_path, monkeypatch):
+    db = _db(tmp_path, [_asset("AAA"), _asset("BBB"), _asset("AAPL", AssetType.STOCK)], {"AAA", "BBB"})
+    client = FakeClient({
+        "AAA": _snap("fa", [{"holding_ticker": "AAPL", "isin": "US0378331005"}]),
+        "BBB": _snap("fb", [{"holding_ticker": "AAPL", "isin": "US0378331005"}]),
+    })
+    real = db.save_fund_holdings
+
+    def flaky(fund, *a, **k):
+        if fund == "AAA":
+            raise OSError("disk full")
+        return real(fund, *a, **k)
+
+    monkeypatch.setattr(db, "save_fund_holdings", flaky)
+    res = refresh_fund_holdings(db, client)
+    assert res["failed"] == ["AAA: disk full"]
+    assert res["refreshed"] == ["BBB"]
+    status = db.get_holdings_refresh().set_index("fund_ticker")["status"].to_dict()
+    assert status == {"AAA": "error", "BBB": "ok"}
+    assert res["backfill"]["filled"] == ["AAPL"]
