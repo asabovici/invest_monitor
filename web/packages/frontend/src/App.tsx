@@ -316,8 +316,9 @@ export default function App() {
             {demoPhase === 'confirm' ? (
               <div role="group" aria-label="Confirm demo reset">
                 <p>
-                  Deletes the demo portfolios and anything you added to them (portfolios, trades,
-                  groups) and the production run history, then rebuilds the sample portfolios.
+                  Deletes everything in the demo dataset: its portfolios and anything you added
+                  (portfolios, trades, groups), saved agent reports and summaries, and the
+                  production job settings and run history. Then rebuilds the sample portfolios.
                   Sector betas are kept.
                 </p>
                 <div className="demoactions">

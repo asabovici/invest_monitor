@@ -89,6 +89,11 @@ Run in headless Chromium against a scratch folder holding copies of the demo as 
 - Unreachable API: "isn't responding … invest-monitor serve", button usable again; a 500 shows the server's message;
   switching dataset clears it. No overflow at 400 px; no page errors.
 
+Found and fixed in the final review: a `data_demo` that is a symbolic link (to `data`, say) would have had its target
+emptied by any reset path; `reset()` and the endpoint now refuse it, and links inside the folder are removed without
+being followed. A seed whose metrics step failed is finished by the next seed. The confirmation now names everything
+that goes (agent reports and summaries, job settings too).
+
 Security review (automated, after the rail commit), all fixed with tests: the endpoint needed a JSON body (an empty
 POST could be sent by any web page), the data-dir allowlist now applies to `data_demo`, the endpoint is rate-limited,
 and resets don't overlap. **Not fixed, pre-existing:** `POST /production/run-due` and
