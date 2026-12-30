@@ -87,3 +87,124 @@ def test_returns_below_minus_99_percent_are_clipped():
 def test_gross_spending():
     assert _gross_spending(48_000, "after_tax", 0.15) == pytest.approx(56_470.588, rel=1e-6)
     assert _gross_spending(48_000, "before_tax", 0.15) == 48_000
+
+
+# ── project() ────────────────────────────────────────────────────────────────
+
+from src.services.schemas.wealth import WealthPeriod, WealthProjectionRequest  # noqa: E402
+
+DEMO = "data_demo"
+DEFAULT = wealth.list_presets()[0]
+
+
+def mc_request(spending, vols=None, corr_overrides=None, n=15, m=30, basis="after_tax", **kw):
+    corr = {a: dict(row) for a, row in DEFAULT.correlations.items()}
+    for (a, b), v in (corr_overrides or {}).items():
+        corr[a][b] = corr[b][a] = float(v)
+    return WealthProjectionRequest(
+        method="monte_carlo", years_to_retirement=n, retirement_years=m, spending=spending,
+        spending_basis=basis, returns_pct=dict(DEFAULT.returns_pct),
+        vols_pct={t: float(vols) for t in WEALTH_MC_ASSET_TYPES} if vols is not None else dict(DEFAULT.vols_pct),
+        correlations=corr, **kw,
+    )
+
+
+def det_request(spending=0.0, basis="after_tax", n=15, m=30, monthly=0.0, inflation_pct=3.0, periods=None):
+    spans = periods or [(1, n + m)]
+    return WealthProjectionRequest(
+        method="deterministic", years_to_retirement=n, retirement_years=m, spending=spending,
+        spending_basis=basis, monthly_contribution=monthly, inflation_pct=inflation_pct,
+        periods=[WealthPeriod(start_year=a, end_year=b, returns_pct=dict(DEFAULT.returns_pct)) for a, b in spans],
+    )
+
+
+def test_demo_cds_count_as_cd():
+    p = wealth.project(DEMO, mc_request(spending=0, num_simulations=100), portfolio="Demo Cash & CDs")
+    assert p.start_by_type["CD"] == pytest.approx(80_000)
+    assert p.start_by_type["Stock"] == 0
+
+
+def test_same_seed_same_answer_and_more_spending_survives_less():
+    a = wealth.project(DEMO, mc_request(spending=20_000))
+    assert a == wealth.project(DEMO, mc_request(spending=20_000))
+    assert [lvl.fraction for lvl in a.comparison] == [0.8, 0.9, 1.0, 1.1, 1.2]
+    surv = [lvl.survival for lvl in a.comparison]
+    assert surv == sorted(surv, reverse=True)
+    assert a.comparison[2].survival == a.survival
+
+
+def test_zero_volatility_monte_carlo_matches_deterministic():
+    mc = wealth.project(DEMO, mc_request(spending=10_000, vols=0, num_simulations=100))
+    det = wealth.project(DEMO, det_request(spending=10_000))
+    assert mc.bands.p50 == pytest.approx(det.bands.p50)
+    assert det.comparison == []
+
+
+def test_first_year_rate_uses_the_inflated_withdrawal():
+    p = wealth.project(DEMO, det_request(spending=10_000, basis="before_tax", n=15, inflation_pct=3))
+    assert p.first_year_withdrawal == pytest.approx(10_000 * 1.03 ** 15)
+    assert p.first_year_rate == pytest.approx(p.first_year_withdrawal / p.value_at_retirement)
+    assert p.value_at_retirement == pytest.approx(p.bands.p50[15])
+
+
+def test_after_tax_spending_is_grossed_up():
+    p = wealth.project(DEMO, det_request(spending=8_500, basis="after_tax"))
+    assert p.spending_before_tax == pytest.approx(10_000)
+    assert p.spending_after_tax == pytest.approx(8_500)
+
+
+def test_spending_beyond_the_portfolio_runs_out_cleanly():  # review focus 1
+    p = wealth.project(DEMO, det_request(spending=10_000_000, basis="before_tax", n=0, m=5))
+    assert p.survival == 0
+    assert p.runs_out_year_index == 1
+    assert p.runs_out_calendar_year == p.calendar_years[0] + 1
+    assert min(p.bands.p50) >= 0 and all(math.isfinite(v) for v in p.bands.p50)
+
+
+def test_retire_now_has_no_contributions():  # review focus 2
+    with_c = wealth.project(DEMO, det_request(spending=1_000, basis="before_tax", n=0, monthly=5_000))
+    without = wealth.project(DEMO, det_request(spending=1_000, basis="before_tax", n=0, monthly=0))
+    assert with_c.bands.p50 == pytest.approx(without.bands.p50)
+    assert with_c.value_at_retirement == pytest.approx(sum(with_c.start_by_type.values()))
+    assert with_c.first_year_withdrawal == pytest.approx(1_000)
+
+
+def test_non_psd_matrix_is_adjusted():  # review focus 3
+    p = wealth.project(DEMO, mc_request(spending=0, num_simulations=100, corr_overrides={
+        ("Stock", "ETF"): 1, ("ETF", "Bond"): 1, ("Stock", "Bond"): -1}))
+    assert p.correlations_adjusted
+    assert not wealth.project(DEMO, mc_request(spending=0, num_simulations=100)).correlations_adjusted
+
+
+def test_nothing_priced_is_refused(tmp_path):  # review focus 4
+    from src import demo
+
+    d = str(tmp_path / "data_demo")
+    demo.seed(d, with_prices=False)
+    with pytest.raises(ValueError, match="No holdings with a price"):
+        wealth.project(d, mc_request(spending=0, num_simulations=100), portfolio="Demo Brokerage")
+
+
+def test_unpriced_holdings_are_named(tmp_path):
+    from src import demo
+
+    d = str(tmp_path / "data_demo")
+    demo.seed(d, with_prices=False)
+    p = wealth.project(d, mc_request(spending=0, num_simulations=100))
+    named = {(x.ticker, x.reason) for x in p.left_out}
+    assert ("ACME", "no price") in named
+
+
+def test_gapped_periods_are_refused():  # review focus 5
+    with pytest.raises(ValueError, match="years 6–10"):
+        wealth.project(DEMO, det_request(periods=[(1, 5), (11, 45)]))
+
+
+def test_overlapping_periods_are_refused():
+    with pytest.raises(ValueError, match="overlap"):
+        wealth.project(DEMO, det_request(periods=[(1, 10), (8, 45)]))
+
+
+def test_milestones_include_retirement_year():
+    p = wealth.project(DEMO, det_request(spending=0, n=12, m=30))
+    assert [m.year_index for m in p.milestones] == [5, 10, 12, 15, 20, 30, 40]
