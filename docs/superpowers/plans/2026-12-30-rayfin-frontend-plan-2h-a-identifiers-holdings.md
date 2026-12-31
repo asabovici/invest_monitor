@@ -92,9 +92,9 @@ def test_isin_accepts(raw, expected): assert normalise_isin(raw) == expected
 def test_isin_refuses(raw, phrase):
     with pytest.raises(ValueError, match=phrase): normalise_isin(raw)
 
-def test_edgar_id_series_and_cik():
+def test_edgar_id_series_only():
     assert normalise_edgar_id("s000002848") == "S000002848"
-    assert normalise_edgar_id("36405") == "0000036405"
+    with pytest.raises(ValueError, match="series id"): normalise_edgar_id("36405")
     with pytest.raises(ValueError, match="series id"): normalise_edgar_id("S12")
 
 def test_isin_country(): assert isin_country("GB0031348658") == "GB"
@@ -113,8 +113,8 @@ def test_clean_identifier_keeps_values(): assert clean_identifier(" US0378331005
   - **CUSIP:** 9 characters `[0-9A-Z*@#]`, using the standard modulus-10 "double-add-double" check digit. Letters
     count A=10…Z=35, with `*`=36, `@`=37, `#`=38, and every second character is doubled.
   - **ISIN:** `^[A-Z]{2}[A-Z0-9]{9}[0-9]$`. Convert letters to numbers (A=10…) and run Luhn over the digit string.
-  - **EDGAR id:** `^S\d{9}$` (series), or 1–10 digits zero-padded to 10 (CIK). Anything else gives
-    `"…is not an EDGAR series id (S followed by 9 digits) or CIK (up to 10 digits)"`.
+  - **EDGAR id:** `^S\d{9}$` (series ids only; a CIK is refused). Anything else gives
+    `"…is not an EDGAR series id (S followed by 9 digits)"`.
   - **Messages** name the value, e.g. `"CUSIP 037833101 has a wrong check digit"` and
     `"ISIN must be 12 characters: 2 letters, 9 letters or digits, 1 check digit"`.
   - **Placeholders** for `clean_identifier`, compared upper-case after stripping: `""`, `N/A`, `NAN`, `NONE`,

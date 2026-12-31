@@ -167,7 +167,7 @@ slices (over the same covered value as the series).
 
 - New nullable columns on `assets.parquet`: `cusip` (9 characters, check digit validated) and `isin` (12 characters,
   ISO 6166 check digit validated). Stored upper-case.
-- New nullable `edgar_id` for ETF and Fund assets: an EDGAR series id (`S000…`) or CIK, used when the ticker doesn't
+- New nullable `edgar_id` for ETF and Fund assets: an EDGAR series id (`S000…`), used when the ticker doesn't
   resolve (BASMX). Shown only for ETF and Fund rows. *(My call; the alternative is name search, which is guesswork.)*
 - Editable on the Security master screen with the same save rules as income rate (only changed fields are written).
   A malformed value is a 400 with a readable message.

@@ -16,7 +16,9 @@ Run against **scratch copies** of `data/` and `data_demo/` (the API started from
 - API unreachable: the "Can't load fund holdings" card; no horizontal overflow at 400 px; no page errors in any run.
 - Live copy: Refresh all shows "0 updated, 27 unchanged, 2 not on EDGAR, 0 failed"; VTI's holdings page shows 3,534 total and searching "nvidia" finds NVDA; a double-click on Refresh sends one request; the ambiguous list renders (PRU: two ISINs).
 
-Known issue found: two overlapping `POST /fund-holdings/refresh` requests (a script was killed mid-request, then a second refresh started) left `fund_holdings_refresh.parquet` unreadable ("Couldn't deserialize thrift"); every later `GET /fund-holdings` was a 500 until the file was replaced. The UI sends one request at a time, but the API does not serialise refreshes or write the file atomically.
+Issue found and fixed: two overlapping `POST /fund-holdings/refresh` requests (a script was killed mid-request, then a second refresh started) left `fund_holdings_refresh.parquet` unreadable ("Couldn't deserialize thrift"); every later `GET /fund-holdings` was a 500 until the file was replaced. Refreshes are now serialised across processes by a lock file (a second one gets "A fund holdings refresh is already running..." as a 400), and the holdings files are written atomically.
+
+A demo seeded before this branch has no fund holdings until "Reset demo data".
 
 ## Verified in plan 2 (Trades)
 
