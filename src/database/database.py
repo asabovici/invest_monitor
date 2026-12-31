@@ -31,15 +31,19 @@ PORTFOLIO_GROUPS_FILE         = "portfolio_groups.parquet"
 PRICES_DIR = "prices"
 
 
+# os.umask can only be read by setting it, which is process-wide and racy with other
+# threads creating files. Read it once at import, before any server threads exist.
+_UMASK = os.umask(0)
+os.umask(_UMASK)
+
+
 def _write_parquet_atomic(df: pd.DataFrame, path: str) -> None:
     """Write ``df`` to a temp file beside ``path`` and ``os.replace`` it in, so readers never see a partial file."""
     fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path) or ".", prefix=".tmp-", suffix=".parquet")
     os.close(fd)
     try:
         df.to_parquet(tmp, index=False)
-        umask = os.umask(0)
-        os.umask(umask)
-        os.chmod(tmp, 0o666 & ~umask)  # mkstemp creates 0600; keep the default mode of a normal write
+        os.chmod(tmp, 0o666 & ~_UMASK)  # mkstemp creates 0600; keep the default mode of a normal write
         os.replace(tmp, path)
     except BaseException:
         if os.path.exists(tmp):
