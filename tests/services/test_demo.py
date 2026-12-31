@@ -167,3 +167,41 @@ def test_seed_after_a_failed_metrics_step_adds_the_metrics(tmp_path, monkeypatch
             demo.seed(d)
     db = demo.seed(d)
     assert set(db.get_daily_portfolio_metrics()["portfolio_name"]) == set(demo.DEMO_PORTFOLIOS)
+
+
+# ── demo fund holdings ───────────────────────────────────────────────────────
+
+def test_seed_writes_demo_holdings(tmp_path):
+    from datetime import date, timedelta
+
+    from src.identifiers import normalise_isin
+
+    db = demo.seed(str(tmp_path / "data_demo"), with_prices=False)
+    expected = (date.today() - timedelta(days=60)).isoformat()
+    stock_isins = {}
+    for t in ("ACME", "BDRK", "CRST"):
+        a = db.get_asset(t)
+        assert normalise_isin(a.isin) == a.isin
+        stock_isins[t] = a.isin
+
+    for fund in ("DMND", "FRTS", "EMRD", "GRNT"):
+        assert db.list_fund_holdings_dates(fund) == [expected]
+        h = db.get_fund_holdings(fund)
+        assert (h["source"] == "csv").all()
+        assert abs(h["weight"].sum() - 1.0) <= 0.001
+
+    for fund in ("DMND", "FRTS"):
+        h = db.get_fund_holdings(fund).set_index("holding_ticker", drop=False)
+        for t, isin in stock_isins.items():
+            assert h.loc[t, "isin"] == isin
+        outside = db.get_fund_holdings(fund)
+        outside = outside[~outside["holding_ticker"].isin(stock_isins)]
+        assert len(outside) == 2
+        assert outside["holding_ticker"].isna().sum() == 1
+        assert outside[outside["holding_ticker"].isna()]["isin"].notna().all()
+
+    for fund in ("EMRD", "GRNT"):
+        h = db.get_fund_holdings(fund)
+        assert (h["asset_category"] == "DBT").all()
+        assert h["maturity_date"].notna().all()
+        assert h["coupon"].notna().all()
