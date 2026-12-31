@@ -108,7 +108,7 @@ def _initial(row: dict) -> dict:
 def _direct_assets(db: Database) -> tuple[dict, set]:
     a = db.get_all_assets()
     a = a[~a["asset_type"].isin(["Cash", "CD"])]
-    by_isin = {str(i).upper(): t for t, i in zip(a["ticker"], a["isin"]) if i}
+    by_isin = {str(i).upper(): t for t, i in zip(a["ticker"], a["isin"]) if _clean(i)}
     return by_isin, set(a["ticker"])
 
 
@@ -133,8 +133,12 @@ def sync_underlyings(db: Database) -> dict:
         if key in existing:
             row = existing[key]
             row.update(ident)
-            if row["symbol_source"] in ("direct", "none", "pending"):
-                row.update(_initial(row))
+            if row["symbol_source"] == "direct":
+                row.update(_initial(row))  # R2: full re-init, re-matched below
+            elif row["symbol_source"] in ("none", "pending"):
+                fresh = _initial(row)
+                if fresh["symbol_source"] == "holding":
+                    row.update(fresh)
         else:
             row = {"key": key, **ident, **_initial(ident)}
             existing[key] = row
@@ -143,7 +147,7 @@ def sync_underlyings(db: Database) -> dict:
     direct = 0
     for row in existing.values():
         if row["symbol_source"] == "direct":
-            row.update(_initial(row))  # re-evaluated below
+            row.update(_initial(row))  # direct row not in any snapshot: re-evaluated below
         if row["symbol_source"] == "manual":
             continue
         isin = row.get("isin")
@@ -177,9 +181,6 @@ def set_manual_symbol(db: Database, key: str, symbol: str | None) -> dict:
         row.update({"symbol": sym, "currency": currency_of(sym), "exch_code": None,
                     "symbol_source": "manual",
                     "mapped_at": pd.Timestamp.now(tz="UTC").isoformat(), **_blank_prices("pending")})
-    elif row.get("isin") or row.get("cusip"):
-        row.update({"symbol": None, "currency": None, "exch_code": None,
-                    "symbol_source": "pending", "mapped_at": None, **_blank_prices("none")})
     else:
         row.update(_initial(row))
     df = df.astype(object)
@@ -192,5 +193,8 @@ def set_manual_symbol(db: Database, key: str, symbol: str | None) -> dict:
 def coverage(db: Database) -> dict:
     df = db.get_underlyings()
     mapped = df["symbol"].notna() & (df["symbol"] != "")
+    counts = df["price_count"].copy()
+    for i in df.index[df["symbol_source"] == "direct"]:  # direct price files grow daily: read them live
+        counts[i] = _file_stats(db, df.at[i, "symbol"])["price_count"]
     return {"total": int(len(df)), "mapped": int(mapped.sum()),
-            "priced": int((mapped & (df["price_count"] >= MIN_PRICES)).sum())}
+            "priced": int((mapped & (counts >= MIN_PRICES)).sum())}

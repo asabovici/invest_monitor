@@ -42,6 +42,29 @@ def test_sync_rules(db):
     assert j["symbol"] is None and j["symbol_source"] == "pending"
     assert _row(db, "TICKER:ZZZ")["symbol_source"] == "none"
     assert sync_underlyings(db)["added"] == 0
+    keys = db.get_underlyings()["key"].tolist()
+    assert keys.count("US0378331005") == 1
+    for absent in ("US1111111111", "US2222222222", "US3333333333"):
+        assert absent not in keys
+
+
+def test_none_row_with_mapped_at_survives_sync(db):
+    sync_underlyings(db)
+    df = db.get_underlyings()
+    df.loc[df["key"] == "TICKER:ZZZ", "mapped_at"] = "2026-12-01T00:00:00+00:00"
+    db.save_underlyings(df)
+    sync_underlyings(db)
+    r = _row(db, "TICKER:ZZZ")
+    assert r["symbol_source"] == "none" and r["mapped_at"] == "2026-12-01T00:00:00+00:00"
+
+
+def test_fresh_store_price_read_and_direct_without_price_file(db):
+    assert db.get_underlying_prices(["X"]).empty
+    db.add_asset(Asset(ticker="BABA", name="Ali", asset_type=AssetType.STOCK, isin="US01609W1027"))
+    db.save_fund_holdings("F3", "2026-06-30", _h([{"isin": "US01609W1027", "holding_ticker": "BABA"}]), source="edgar")
+    sync_underlyings(db)
+    r = _row(db, "US01609W1027")
+    assert r["symbol_source"] == "direct" and r["price_count"] == 0
 
 
 def test_direct_match_and_unmatch(db, tmp_path):
@@ -54,6 +77,18 @@ def test_direct_match_and_unmatch(db, tmp_path):
     assert r["symbol"] == "BABA" and r["symbol_source"] == "direct" and r["price_status"] == "direct"
     assert r["price_count"] == 40 and r["last_price_date"] == "2026-02-09"
     assert coverage(db)["priced"] == 1
+    # coverage reads the live file: the stored count is stale after the file grows
+    df = db.get_underlyings()
+    df["price_count"] = 0
+    db.save_underlyings(df)
+    assert coverage(db)["priced"] == 1
+    # un-match: the asset goes away, the row returns to the holding rule with prices cleared
+    assets = db.get_all_assets()
+    db.update_assets_direct(assets[assets["ticker"] != "BABA"])
+    sync_underlyings(db)
+    r = _row(db, "US01609W1027")
+    assert r["symbol_source"] == "holding" and r["symbol"] == "BABA" and r["price_count"] == 0
+    assert r["price_status"] == "pending"
 
 
 def test_manual_survives_and_resets(db):
@@ -64,6 +99,9 @@ def test_manual_survives_and_resets(db):
     assert _row(db, "JP3633400001")["symbol_source"] == "manual"
     r = set_manual_symbol(db, "JP3633400001", None)
     assert r["symbol_source"] == "pending" and r["symbol"] is None
+    r = set_manual_symbol(db, "US0378331005", "X")
+    r = set_manual_symbol(db, "US0378331005", None)
+    assert r["symbol_source"] == "holding" and r["symbol"] == "AAPL" and r["price_count"] == 0
 
 
 def test_errors(db):
@@ -75,6 +113,8 @@ def test_errors(db):
 
 
 def test_coverage(db):
+    db.add_asset(Asset(ticker="C", name="C", asset_type=AssetType.STOCK))
+    db.save_prices("C", pd.DataFrame({"Close": range(35)}, index=pd.date_range("2026-01-01", periods=35)))
     db.save_underlyings(pd.DataFrame([
         {"key": "a", "symbol": "A", "price_count": MIN_PRICES, "symbol_source": "holding"},
         {"key": "b", "symbol": None, "price_count": 0, "symbol_source": "pending"},

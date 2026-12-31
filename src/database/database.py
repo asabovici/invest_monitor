@@ -1,6 +1,7 @@
 import os
 import tempfile
 import pandas as pd
+import pyarrow as pa
 import duckdb
 from typing import List, Optional
 from src.models import Asset, AssetType, Constituent, Position, Portfolio
@@ -740,7 +741,7 @@ class Database:
     @staticmethod
     def _empty_underlying_prices() -> pd.DataFrame:
         return pd.DataFrame({
-            "symbol": pd.Series(dtype=object),
+            "symbol": pd.Series(dtype="string"),
             "date": pd.Series(dtype="datetime64[ns]"),
             "close": pd.Series(dtype=float),
         })
@@ -786,7 +787,11 @@ class Database:
             else:
                 rest.append(sym)
         if rest:
-            long = pd.read_parquet(self._underlying_prices_path(), filters=[("symbol", "in", rest)])
+            try:
+                long = pd.read_parquet(self._underlying_prices_path(), filters=[("symbol", "in", rest)])
+            except (pa.ArrowTypeError, pa.ArrowInvalid):  # an old empty file has a null-typed symbol column
+                long = pd.read_parquet(self._underlying_prices_path())
+                long = long[long["symbol"].isin(rest)]
             if not long.empty:
                 wide = long.pivot_table(index="date", columns="symbol", values="close", aggfunc="last")
                 for sym in wide.columns:
