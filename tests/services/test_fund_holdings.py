@@ -181,3 +181,56 @@ def test_refresh_dedupes_case_variants(d):
 def test_holdings_page_rejects_negative_offset(tmp_path) -> None:
     with pytest.raises(ValueError, match="offset"):
         svc.get_holdings_page(str(tmp_path), "VTI", offset=-1)
+
+
+def _seed_underlyings(d, specs):
+    """specs: key -> (symbol, symbol_source, price_count)."""
+    rows = [{"key": k, "symbol": s, "symbol_source": src, "price_count": n,
+             "price_status": "ok" if n else "pending"} for k, (s, src, n) in specs.items()]
+    _get_db(d).save_underlyings(pd.DataFrame(rows))
+
+
+def _three_rows(d):
+    rows = [{"holding_ticker": None, "holding_name": f"N{i}", "weight": w, "isin": f"US000000000{i}"}
+            for i, w in ((1, 0.5), (2, 0.3), (3, 0.2))]
+    _get_db(d).save_fund_holdings("VTI", "2026-09-30", _rows(rows), source="edgar", filing_id="f")
+
+
+def test_priced_pct_and_row_fields(d):
+    assert svc.list_funds(d).funds[0].priced_pct is None
+    _three_rows(d)
+    _seed_underlyings(d, {"US0000000001": ("AAA", "openfigi", 40), "US0000000002": ("BBB", "manual", 40),
+                          "US0000000003": (None, "pending", 0)})
+    res = svc.list_funds(d)
+    assert res.funds[0].priced_pct == pytest.approx(0.8)
+    assert (res.underlyings.total, res.underlyings.mapped, res.underlyings.priced) == (3, 2, 2)
+    rows = {r.underlying_key: r for r in svc.get_holdings_page(d, "VTI").rows}
+    assert rows["US0000000001"].symbol == "AAA" and rows["US0000000001"].priced
+    assert rows["US0000000003"].symbol is None and not rows["US0000000003"].priced
+    assert rows["US0000000003"].symbol_source == "pending"
+
+
+def test_upload_csv_syncs_underlyings(d):
+    csv = ISHARES.replace(",Equity,", ",Stock,")  # sync keeps only Stock/ETF rows when no asset_category
+    svc.upload_csv(d, "VTI", UploadHoldingsRequest(as_of_date=dt.date(2026, 9, 30), csv_text=csv))
+    keys = set(_get_db(d).get_underlyings()["key"])
+    assert {"TICKER:AAPL", "TICKER:MSFT"} <= keys
+
+
+def test_upload_csv_skips_sync_when_locked(d):
+    from src.data.underlyings import underlyings_lock
+    with underlyings_lock(_get_db(d)):
+        svc.upload_csv(d, "VTI", UploadHoldingsRequest(as_of_date=dt.date(2026, 9, 30), csv_text=ISHARES))
+        with pytest.raises(ValueError, match="already being updated"):
+            svc.set_symbol(d, "TICKER:AAPL", "AAPL")
+    assert _get_db(d).get_underlyings().empty
+
+
+def test_set_symbol_sets_and_clears(d):
+    _seed_underlyings(d, {"TICKER:ZENO": (None, "pending", 0)})
+    row = svc.set_symbol(d, "TICKER:ZENO", " 7203.t ")
+    assert (row.symbol, row.symbol_source) == ("7203.T", "manual")
+    row = svc.set_symbol(d, "TICKER:ZENO", "")
+    assert row.symbol is None and row.symbol_source != "manual"
+    with pytest.raises(ValueError, match="not found"):
+        svc.set_symbol(d, "NOPE", "X")

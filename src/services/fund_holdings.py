@@ -14,6 +14,9 @@ import pandas as pd
 from src.data.edgar import EdgarClient
 from src.data.fund_holdings_refresh import ambiguous_identifiers, held_funds, refresh_fund_holdings
 from src.data.ingestion import Ingester
+from src.data.underlyings import (
+    LOCK_MESSAGE, coverage, priced_keys, set_manual_symbol, sync_underlyings, underlying_key, underlyings_lock,
+)
 from src.identifiers import clean_identifier
 from src.services._db import _get_db
 from src.services.schemas.fund_holdings import (
@@ -24,6 +27,8 @@ from src.services.schemas.fund_holdings import (
     HoldingRow,
     HoldingsPage,
     RefreshResult,
+    UnderlyingCoverage,
+    UnderlyingRow,
     UploadHoldingsRequest,
 )
 from src.services.tickers import stored_ticker
@@ -52,7 +57,18 @@ def _snapshot_infos(snaps: pd.DataFrame) -> list[FundSnapshotInfo]:
     return infos
 
 
-def _status(ticker: str, assets: pd.DataFrame, snaps: pd.DataFrame, refreshes: pd.DataFrame) -> FundStatus:
+def _priced_share(df: pd.DataFrame, priced: set[str]) -> float | None:
+    df = df[df["weight"] > 0]
+    total = float(df["weight"].sum())
+    if total <= 0:
+        return None
+    keys = [underlying_key(r["isin"], r["cusip"], r["holding_ticker"]) for _, r in df.iterrows()]
+    hit = sum(float(w) for k, w in zip(keys, df["weight"]) if k in priced)
+    return hit / total
+
+
+def _status(ticker: str, assets: pd.DataFrame, snaps: pd.DataFrame, refreshes: pd.DataFrame,
+            db=None, priced: set[str] | None = None) -> FundStatus:
     asset = assets.loc[ticker] if ticker in assets.index else None
     infos = _snapshot_infos(snaps[snaps["fund_ticker"] == ticker])
     last = refreshes[refreshes["fund_ticker"] == ticker]
@@ -66,6 +82,8 @@ def _status(ticker: str, assets: pd.DataFrame, snaps: pd.DataFrame, refreshes: p
         last_tried_at=_text(last.iloc[0]["last_tried_at"]) if not last.empty else None,
         last_status=_text(last.iloc[0]["status"]) if not last.empty else None,
         last_message=_text(last.iloc[0]["message"]) if not last.empty else None,
+        priced_pct=None if infos == [] or db is None else _priced_share(
+            db.get_fund_holdings(ticker, infos[0].as_of_date, sources=(infos[0].source,)), priced or set()),
     )
 
 
@@ -79,10 +97,14 @@ def list_funds(data_dir: str) -> FundHoldingsList:
     db = _get_db(data_dir)
     assets, snaps, refreshes = _assets(db), db.list_fund_holdings_snapshots(), db.get_holdings_refresh()
     tickers = sorted(set(held_funds(db)) | set(snaps["fund_ticker"]))
+    priced = priced_keys(db)
+    cov = coverage(db)
+    tried = db.get_underlyings()["prices_tried_at"].dropna()
     return FundHoldingsList(
-        funds=[_status(t, assets, snaps, refreshes) for t in tickers],
+        funds=[_status(t, assets, snaps, refreshes, db, priced) for t in tickers],
         ambiguous=[AmbiguousIdentifier(ticker=t, isins=i) for t, i in sorted(ambiguous_identifiers(db).items())],
         identity_set=bool(os.environ.get("EDGAR_IDENTITY", "").strip()),
+        underlyings=UnderlyingCoverage(**cov, last_priced_at=str(tried.max()) if len(tried) else None),
     )
 
 
@@ -98,6 +120,16 @@ def _fund_ticker(db, ticker: str, assets: pd.DataFrame | None = None) -> str:
     return stored
 
 
+def _sync_quietly(db) -> None:
+    """Add new holdings to ``underlyings``; skipped when a symbol/price update holds the lock."""
+    try:
+        with underlyings_lock(db):
+            sync_underlyings(db)
+    except ValueError as e:
+        if str(e) != LOCK_MESSAGE:
+            raise
+
+
 def refresh(data_dir: str, tickers: list[str] | None = None, client: Any = None) -> RefreshResult:
     """Fetch the latest N-PORT snapshot for ``tickers`` (default: every held fund)."""
     db = _get_db(data_dir)
@@ -107,6 +139,7 @@ def refresh(data_dir: str, tickers: list[str] | None = None, client: Any = None)
         assets = _assets(db)
         names = list(dict.fromkeys(_fund_ticker(db, t, assets) for t in tickers))
     result = refresh_fund_holdings(db, client or EdgarClient(), names)
+    _sync_quietly(db)
     return RefreshResult(
         refreshed=result["refreshed"], unchanged=result["unchanged"], not_found=result["not_found"],
         failed=result["failed"], filled_identifiers=result["backfill"]["filled"],
@@ -114,7 +147,8 @@ def refresh(data_dir: str, tickers: list[str] | None = None, client: Any = None)
 
 
 def _one_status(db, ticker: str) -> FundStatus:
-    return _status(ticker, _assets(db), db.list_fund_holdings_snapshots(), db.get_holdings_refresh())
+    return _status(ticker, _assets(db), db.list_fund_holdings_snapshots(), db.get_holdings_refresh(),
+                   db, priced_keys(db))
 
 
 def upload_csv(data_dir: str, ticker: str, body: UploadHoldingsRequest) -> FundStatus:
@@ -123,6 +157,7 @@ def upload_csv(data_dir: str, ticker: str, body: UploadHoldingsRequest) -> FundS
     stored = _fund_ticker(db, ticker)
     holdings = Ingester(db).parse_fund_holdings_csv(body.csv_text.encode("utf-8"), stored)
     db.save_fund_holdings(stored, body.as_of_date.isoformat(), holdings, source="csv")
+    _sync_quietly(db)
     return _one_status(db, stored)
 
 
@@ -148,17 +183,25 @@ def get_holdings_page(
                for c in ("holding_ticker", "holding_name", "isin")]
         df = df[hay[0] | hay[1] | hay[2]]
     df = df.sort_values("weight", ascending=False, kind="stable")
-    rows = [
-        HoldingRow(
+    und = db.get_underlyings().set_index("key")
+    priced = priced_keys(db)
+
+    def _row(r) -> HoldingRow:
+        key = underlying_key(r["isin"], r["cusip"], r["holding_ticker"])
+        u = und.loc[key] if key in und.index else None
+        return HoldingRow(
             holding_ticker=_text(r["holding_ticker"]), holding_name=_text(r["holding_name"]) or "",
             weight=float(r["weight"]), cusip=_text(r["cusip"]), isin=_text(r["isin"]),
             country=_text(r["country"]), asset_category=_text(r["asset_category"]),
             issuer_category=_text(r["issuer_category"]), value_usd=_number(r["value_usd"]),
             maturity_date=_text(r["maturity_date"]), coupon=_number(r["coupon"]),
             payoff=_text(r["payoff"]), sector=_text(r["sector"]),
+            underlying_key=key, symbol=_text(u["symbol"]) if u is not None else None,
+            symbol_source=_text(u["symbol_source"]) if u is not None else None,
+            priced=key in priced,
         )
-        for _, r in df.iloc[offset: offset + min(limit, _MAX_LIMIT)].iterrows()
-    ]
+
+    rows = [_row(r) for _, r in df.iloc[offset: offset + min(limit, _MAX_LIMIT)].iterrows()]
     return HoldingsPage(fund_ticker=stored, as_of_date=snap.as_of_date, source=snap.source,
                         total=len(df), offset=offset, rows=rows)
 
@@ -172,3 +215,13 @@ def delete_snapshot(data_dir: str, ticker: str, as_of_date: str, source: str) ->
     if match.empty:
         raise ValueError(f"Snapshot {stored} {as_of_date} ({source}) does not exist.")
     db.delete_fund_holdings(stored, as_of_date, source)
+
+
+def set_symbol(data_dir: str, key: str, symbol: str | None) -> UnderlyingRow:
+    """Set (or, when blank, clear) the manual symbol of an underlying. Unknown key: "not found"."""
+    db = _get_db(data_dir)
+    with underlyings_lock(db):
+        row = set_manual_symbol(db, key, (symbol or "").strip() or None)
+    return UnderlyingRow(key=row["key"], symbol=_text(row["symbol"]), symbol_source=_text(row["symbol_source"]),
+                         currency=_text(row["currency"]), price_status=_text(row["price_status"]),
+                         price_count=int(row["price_count"] or 0))

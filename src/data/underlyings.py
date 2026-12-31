@@ -21,6 +21,7 @@ from src.data.symbols import choose_listing, currency_of, us_symbol, yf_symbol
 from src.database.database import Database
 
 MIN_PRICES = 30
+LOCK_MESSAGE = "Underlying symbols or prices are already being updated; try again when that finishes."
 
 _EQUITY_CATEGORIES = {"EC", "EP"}
 _IDENTITY = ("isin", "cusip", "ticker", "name", "country", "holding_currency")
@@ -198,14 +199,20 @@ def set_manual_symbol(db: Database, key: str, symbol: str | None) -> dict:
     return {k: _clean(v) for k, v in db.get_underlyings().loc[i].to_dict().items()}
 
 
-def coverage(db: Database) -> dict:
+def priced_keys(db: Database) -> set[str]:
+    """Keys with a symbol and at least MIN_PRICES closes (direct keys read their live price file)."""
     df = db.get_underlyings()
     mapped = df["symbol"].notna() & (df["symbol"] != "")
     counts = df["price_count"].copy()
     for i in df.index[df["symbol_source"] == "direct"]:  # direct price files grow daily: read them live
         counts[i] = _file_stats(db, df.at[i, "symbol"])["price_count"]
-    return {"total": int(len(df)), "mapped": int(mapped.sum()),
-            "priced": int((mapped & (counts >= MIN_PRICES)).sum())}
+    return set(df.loc[mapped & (counts >= MIN_PRICES), "key"])
+
+
+def coverage(db: Database) -> dict:
+    df = db.get_underlyings()
+    mapped = df["symbol"].notna() & (df["symbol"] != "")
+    return {"total": int(len(df)), "mapped": int(mapped.sum()), "priced": len(priced_keys(db))}
 
 
 @contextmanager
@@ -217,9 +224,7 @@ def underlyings_lock(db: Database) -> Iterator[None]:
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            raise ValueError(
-                "Underlying symbols or prices are already being updated; try again when that finishes."
-            ) from None
+            raise ValueError(LOCK_MESSAGE) from None
         yield
     finally:
         os.close(fd)  # closing releases the flock

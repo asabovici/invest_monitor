@@ -29,6 +29,7 @@ class FundStatus(BaseModel):
     last_tried_at: str | None = None
     last_status: str | None = None
     last_message: str | None = None
+    priced_pct: float | None = None  # share of positive weight in the in-use snapshot that has prices
 
 
 class AmbiguousIdentifier(BaseModel):
@@ -36,10 +37,18 @@ class AmbiguousIdentifier(BaseModel):
     isins: list[str]
 
 
+class UnderlyingCoverage(BaseModel):
+    total: int
+    mapped: int
+    priced: int
+    last_priced_at: str | None = None
+
+
 class FundHoldingsList(BaseModel):
     funds: list[FundStatus]
     ambiguous: list[AmbiguousIdentifier]
     identity_set: bool
+    underlyings: UnderlyingCoverage
 
 
 class RefreshRequest(BaseModel):
@@ -80,6 +89,10 @@ class HoldingRow(BaseModel):
     coupon: float | None = None
     payoff: str | None = None
     sector: str | None = None
+    underlying_key: str | None = None
+    symbol: str | None = None
+    symbol_source: str | None = None
+    priced: bool = False
 
 
 class HoldingsPage(BaseModel):
@@ -89,3 +102,16 @@ class HoldingsPage(BaseModel):
     total: int
     offset: int
     rows: list[HoldingRow]
+
+
+class SymbolRequest(BaseModel):
+    symbol: str | None = None  # blank or null clears the manual symbol
+
+
+class UnderlyingRow(BaseModel):
+    key: str
+    symbol: str | None = None
+    symbol_source: str | None = None
+    currency: str | None = None
+    price_status: str | None = None
+    price_count: int = 0
