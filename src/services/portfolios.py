@@ -235,7 +235,7 @@ def _parse_csv(csv_text: str, db: Database | None = None) -> pd.DataFrame:
                     continue
                 isin_rows[isin] = n
                 owner = isin_owner.get(isin)
-                if owner and owner != ticker.upper():
+                if owner and str(owner).upper() != ticker.upper():
                     problems.append(f"row {n}: ISIN {isin} is already on {owner}")
         if has_constituents and row["ConstituentTickers"]:
             names = [t.strip() for t in row["ConstituentTickers"].split(",")]

@@ -313,3 +313,17 @@ def test_fund_holdings_and_refresh_writes_leave_no_temp_files(tmp_path):
     assert db.get_fund_holdings("VTI", sources=("edgar",)).empty
     assert db.get_holdings_refresh().iloc[0]["status"] == "unchanged"
     assert not [f for f in os.listdir(tmp_path) if f.startswith(".tmp-")]
+
+
+def test_atomic_parquet_write_keeps_default_file_mode(tmp_path):
+    import os
+
+    import pandas as pd
+
+    from src.database.database import _write_parquet_atomic
+
+    plain = tmp_path / "plain.parquet"
+    pd.DataFrame({"a": [1]}).to_parquet(plain, index=False)
+    atomic = tmp_path / "atomic.parquet"
+    _write_parquet_atomic(pd.DataFrame({"a": [1]}), str(atomic))
+    assert os.stat(atomic).st_mode & 0o777 == os.stat(plain).st_mode & 0o777

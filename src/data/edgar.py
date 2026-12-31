@@ -98,6 +98,10 @@ class EdgarClient:
             return None
         if report is None:
             return None
+        if edgar_id and str(report.series_id).upper() != edgar_id.upper():
+            raise ValueError(
+                f"EDGAR returned series {report.series_id} for {ticker}, but its EDGAR id is {edgar_id}"
+            )
         return NportSnapshot(
             as_of_date=_iso_date(report.reporting_period) or str(report.reporting_period),
             filing_id=str(report.filing.accession_no),

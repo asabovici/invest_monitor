@@ -131,6 +131,8 @@ def get_holdings_page(
     q: str = "", offset: int = 0, limit: int = 100,
 ) -> HoldingsPage:
     """One page of a snapshot's rows by weight. Default snapshot is the one in use."""
+    if offset < 0:
+        raise ValueError("offset must not be negative")
     db = _get_db(data_dir)
     snaps = db.list_fund_holdings_snapshots()
     stored = stored_ticker(set(snaps["fund_ticker"]) | set(_assets(db).index), ticker)

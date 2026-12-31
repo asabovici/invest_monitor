@@ -3178,6 +3178,12 @@ with tab_security:
                 "asset_type": st.column_config.SelectboxColumn("Type", options=asset_type_options),
                 "currency": st.column_config.TextColumn("Currency"),
                 "sector": st.column_config.TextColumn("Sector"),
+                "cusip": st.column_config.TextColumn(
+                    "CUSIP", disabled=True, help="Edit on the Rayfin app's Security master."),
+                "isin": st.column_config.TextColumn(
+                    "ISIN", disabled=True, help="Edit on the Rayfin app's Security master."),
+                "edgar_id": st.column_config.TextColumn(
+                    "EDGAR id", disabled=True, help="Edit on the Rayfin app's Security master."),
                 "income_rate": st.column_config.NumberColumn(
                     "Income Rate",
                     help=(

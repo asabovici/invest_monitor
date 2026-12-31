@@ -24,6 +24,8 @@ Expected columns:
 | `Sector` | optional | Free text; canonical keys live in `src.scenarios.SECTOR_KEYS` |
 | `ConstituentTickers` | optional | Comma-separated for composite (lookthrough) assets |
 | `ConstituentWeights` | optional | Comma-separated weights aligned with above |
+| `CUSIP` | optional | 9 characters, check digit validated; blank keeps the stored value |
+| `ISIN` | optional | 12 characters, check digit validated; must not already belong to another ticker; blank keeps the stored value |
 
 Each row triggers `db.add_asset(...)` (an upsert into `assets.parquet`).
 `add_asset` rewrites the whole row, so for a ticker the security master
@@ -54,8 +56,13 @@ Auto-detects three vendor layouts:
 - **Vanguard**: `Holdings`, `Shares`, `% of fund`, `Sector`.
 - **Generic**: any CSV with a weight-like column + a name/ticker column.
 
-The fund-holdings table is keyed `(fund_ticker, as_of_date)`, so monthly
+The fund-holdings table is keyed `(fund_ticker, as_of_date, source)` (`source` is `csv` or `edgar`), so monthly
 snapshots stack — useful for the Lookthrough tab's history view.
+
+## EDGAR holdings
+
+- `edgar.py` — `EdgarClient.fetch_latest(ticker, edgar_id)` fetches a fund's latest SEC N-PORT report through edgartools and maps it to the holdings columns. The identity comes from `EDGAR_IDENTITY`. `edgar_id` is an EDGAR series id (`S` + 9 digits) only, never a CIK.
+- `fund_holdings_refresh.py` — refreshes funds from EDGAR, records each attempt in `fund_holdings_refresh.parquet`, and backfills CUSIP/ISIN on assets. Refreshes are serialised by a lock file.
 
 ## Conventions
 

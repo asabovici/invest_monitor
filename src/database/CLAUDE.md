@@ -16,7 +16,8 @@ on first call via `_init_store`):
 ├── portfolios.parquet
 ├── positions.parquet
 ├── trades.parquet
-├── fund_holdings.parquet
+├── fund_holdings.parquet           # keyed (fund_ticker, as_of_date, source); source is csv or edgar
+├── fund_holdings_refresh.parquet   # one row per fund: last EDGAR refresh attempt, status, message
 ├── fund_profiles.parquet
 ├── sector_betas.parquet
 ├── daily_security_metrics.parquet
@@ -35,7 +36,7 @@ on first call via `_init_store`):
 
 | Method | Purpose | Reducer-style? |
 |---|---|---|
-| `add_asset(asset)` | Upsert one row in `assets.parquet` (and constituents) | Yes — last-write-wins on `ticker` |
+| `add_asset(asset)` | Upsert one row in `assets.parquet` (and constituents). `cusip`, `isin` and `edgar_id` are nullable columns; a `None` in the passed asset keeps the stored value (clear one with an empty string) | Yes — last-write-wins on `ticker` |
 | `get_asset(ticker)` | One stored asset with its constituents, or `None` | Exact ticker match |
 | `save_portfolio(portfolio)` | Upsert portfolio metadata + **replace** all its positions | Replace semantics |
 | `list_portfolios()` | DuckDB query, newest-first by `created_at` | — |
@@ -47,7 +48,7 @@ on first call via `_init_store`):
 | `save_prices(ticker, df)` | Merge new dates into `prices/{ticker}.parquet`, last-write wins per date | — |
 | `get_historical_prices(tickers, start)` | Join all per-ticker files; **cash-style backfill** for missing tickers | See below |
 | `save_daily_*` / `get_daily_*` | Upsert keyed on `(date, ticker)` / `(date, portfolio_name, ticker)` | — |
-| `save_fund_holdings`, `get_fund_holdings` | Multi-snapshot per `(fund_ticker, as_of_date)` | — |
+| `save_fund_holdings`, `get_fund_holdings` | Multi-snapshot per `(fund_ticker, as_of_date, source)`; getters default to `sources=("csv",)` so Streamlit sees CSV rows only | — |
 | `get_sector_betas` / `save_sector_betas` | Long-format pairwise betas | — |
 
 ## Invariants you must respect
@@ -105,9 +106,10 @@ If you need real "is this ticker known", call `get_all_tickers()`.
 the defaults in `_MIGRATION_DEFAULTS`. Currently:
 
 ```python
-{"income_rate": 0.0, "payment_frequency": 1}
+{"income_rate": 0.0, "payment_frequency": 1, "source": "csv"}
 ```
 
+The dict is keyed by column name across all tables (only `fund_holdings` has `source`).
 Adding a new column is safe across versions — bump the dict if the
 column needs a sensible default. **Removing or renaming a column
 requires manual migration.**

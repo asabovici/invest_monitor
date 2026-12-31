@@ -199,9 +199,17 @@ def test_seed_writes_demo_holdings(tmp_path):
         assert len(outside) == 2
         assert outside["holding_ticker"].isna().sum() == 1
         assert outside[outside["holding_ticker"].isna()]["isin"].notna().all()
+        full = db.get_fund_holdings(fund)
+        assert (full["asset_type"] == "Stock").all()
+        assert (full["sector"].fillna("") != "").all()
+        by_t = full.set_index("holding_ticker", drop=False)
+        assert by_t.loc["ACME", "sector"] == "Technology"
+        assert by_t.loc["BDRK", "sector"] == "Industrials"
+        assert by_t.loc["CRST", "sector"] == "Healthcare"
 
     for fund in ("EMRD", "GRNT"):
         h = db.get_fund_holdings(fund)
         assert (h["asset_category"] == "DBT").all()
         assert h["maturity_date"].notna().all()
         assert h["coupon"].notna().all()
+        assert (h["asset_type"] == "Bond").all()

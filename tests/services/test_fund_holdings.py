@@ -176,3 +176,8 @@ def test_refresh_dedupes_case_variants(d):
     client = FakeClient()
     res = svc.refresh(d, ["voo", "VOO"], client=client)
     assert client.calls == ["VOO"] and res.not_found == ["VOO"]
+
+
+def test_holdings_page_rejects_negative_offset(tmp_path) -> None:
+    with pytest.raises(ValueError, match="offset"):
+        svc.get_holdings_page(str(tmp_path), "VTI", offset=-1)

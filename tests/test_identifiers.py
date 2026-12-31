@@ -32,9 +32,10 @@ def test_isin_refuses(raw, phrase):
         normalise_isin(raw)
 
 
-def test_edgar_id_series_and_cik():
+def test_edgar_id_series_only():
     assert normalise_edgar_id("s000002848") == "S000002848"
-    assert normalise_edgar_id("36405") == "0000036405"
+    with pytest.raises(ValueError, match="series id"):
+        normalise_edgar_id("36405")
     with pytest.raises(ValueError, match="series id"):
         normalise_edgar_id("S12")
 

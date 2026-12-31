@@ -68,15 +68,18 @@ def _equity_holdings(weights: dict[str, float]) -> pd.DataFrame:
     """Rows for an equity fund: the three demo stocks plus two names that are
     not in the security master, one of them identified by ISIN alone."""
     names = {"ACME": "Acme Holdings", "BDRK": "Bedrock Industrial", "CRST": "Crestpoint Healthcare"}
+    sectors = {row[0]: row[3] for row in DEMO_PORTFOLIOS["Demo Brokerage"] if row[2] == "Stock"}
     rows = [
         dict(holding_ticker=t, holding_name=names[t], isin=DEMO_ISINS[t], country="US",
-             weight=w, asset_category="EC")
+             weight=w, asset_category="EC", asset_type="Stock", sector=sectors[t])
         for t, w in weights.items()
     ]
     rows.append(dict(holding_ticker="ZENO", holding_name="Zenith Outsider Corp", isin=None,
-                     country="US", weight=0.20, asset_category="EC"))
+                     country="US", weight=0.20, asset_category="EC", asset_type="Stock",
+                     sector="Technology"))
     rows.append(dict(holding_ticker=None, holding_name="Nimbus Overseas Ltd", isin=_OUTSIDE_ISIN,
-                     country="GB", weight=0.15, asset_category="EC"))
+                     country="GB", weight=0.15, asset_category="EC", asset_type="Stock",
+                     sector="Technology"))
     return pd.DataFrame(rows)
 
 
@@ -85,7 +88,7 @@ def _bond_holdings(coupons: list[float], maturities: list[str]) -> pd.DataFrame:
     return pd.DataFrame([
         dict(holding_ticker=None, holding_name=f"Demo Bond {i + 1}", country="US",
              weight=1.0 / n, asset_category="DBT", maturity_date=maturities[i],
-             coupon=coupons[i], sector="Government")
+             coupon=coupons[i], sector="Government", asset_type="Bond")
         for i in range(n)
     ])
 

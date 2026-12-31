@@ -37,6 +37,9 @@ def _write_parquet_atomic(df: pd.DataFrame, path: str) -> None:
     os.close(fd)
     try:
         df.to_parquet(tmp, index=False)
+        umask = os.umask(0)
+        os.umask(umask)
+        os.chmod(tmp, 0o666 & ~umask)  # mkstemp creates 0600; keep the default mode of a normal write
         os.replace(tmp, path)
     except BaseException:
         if os.path.exists(tmp):
@@ -49,7 +52,8 @@ class Database:
         self.data_dir = data_dir
         self._init_store()
 
-    # Default backfill values for columns added via schema migrations.
+    # Default backfill values for columns added via schema migrations. Keyed by column name
+    # across all tables: "source" only exists on fund_holdings.
     _MIGRATION_DEFAULTS = {"income_rate": 0.0, "payment_frequency": 1, "source": "csv"}
 
     def _init_store(self):

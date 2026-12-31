@@ -1,4 +1,4 @@
-"""Validation for security identifiers: CUSIP, ISIN and EDGAR ids (series id / CIK)."""
+"""Validation for security identifiers: CUSIP, ISIN and EDGAR series ids."""
 
 from __future__ import annotations
 
@@ -8,7 +8,6 @@ import re
 _CUSIP_RE = re.compile(r"^[0-9A-Z*@#]{9}$")
 _ISIN_RE = re.compile(r"^[A-Z]{2}[A-Z0-9]{9}[0-9]$")
 _SERIES_RE = re.compile(r"^S\d{9}$")
-_CIK_RE = re.compile(r"^\d{1,10}$")
 _PLACEHOLDERS = {"", "N/A", "NAN", "NONE", "<NA>", "000000000"}
 
 
@@ -65,11 +64,7 @@ def normalise_edgar_id(value: str) -> str:
     edgar_id = str(value).strip().upper()
     if _SERIES_RE.match(edgar_id):
         return edgar_id
-    if _CIK_RE.match(edgar_id):
-        return edgar_id.zfill(10)
-    raise ValueError(
-        f"{edgar_id} is not an EDGAR series id (S followed by 9 digits) or CIK (up to 10 digits)"
-    )
+    raise ValueError(f"{edgar_id} is not an EDGAR series id (S followed by 9 digits)")
 
 
 def isin_country(isin: str) -> str:

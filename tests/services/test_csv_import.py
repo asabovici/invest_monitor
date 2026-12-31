@@ -221,3 +221,10 @@ def test_replace_is_the_default_and_keeps_trades(tmp_path) -> None:
     load_portfolio_from_csv(d, "P", HEAD + "\nAAPL,Apple,Stock,1,10,USD,Tech\n")
     assert [p.ticker for p in load_portfolio_from_csv(d, "P", ONE).positions] == ["VTI"]
     assert [p.ticker for p in get_portfolio(d, "P").positions] == ["VTI"]
+
+
+def test_csv_import_isin_owner_check_ignores_ticker_case(tmp_path) -> None:
+    d = str(tmp_path)
+    _get_db(d).add_asset(Asset(ticker="aapl", name="Apple", asset_type=AssetType.STOCK, isin=AAPL_ISIN))
+    detail = load_portfolio_from_csv(d, "P", IDHEAD + "\nAAPL,Apple,Stock,1,10,USD,Tech,,us0378331005\n")
+    assert len(detail.positions) == 1
