@@ -162,7 +162,7 @@ def mdb(tmp_path):
 def test_map_symbols(mdb):
     fig = FakeFigi()
     res = map_symbols(mdb, fig, NOW)
-    assert res == {"mapped": 2, "unmapped": 1, "remaining": 0, "rate_limited": False}
+    assert res == {"mapped": 2, "unmapped": 1, "remaining": 0, "rate_limited": False, "error": None}
     t = _row(mdb, "JP3633400001")
     assert (t["symbol"], t["currency"], t["symbol_source"], t["exch_code"]) == ("7203.T", "JPY", "openfigi", "JP")
     assert t["price_status"] == "pending"
@@ -176,8 +176,10 @@ def test_rate_limit_then_resume(mdb):
     fig = FakeFigi(batch_size=1, fail_on=2)
     res = map_symbols(mdb, fig, NOW)
     assert res["rate_limited"] is True and res["remaining"] == 2 and res["mapped"] + res["unmapped"] == 1
-    df = mdb.get_underlyings()
-    assert (df["symbol_source"] == "pending").sum() == 2
+    df = mdb.get_underlyings().set_index("key")
+    assert df.at["JP0000000002", "mapped_at"] == NOW and df.at["JP0000000002", "symbol_source"] == "none"
+    for k in ("JP3633400001", "KYG875721634"):
+        assert df.at[k, "symbol_source"] == "pending" and pd.isna(df.at[k, "mapped_at"])
     res = map_symbols(mdb, FakeFigi(batch_size=1), NOW)
     assert res["remaining"] == 0 and not (mdb.get_underlyings()["symbol_source"] == "pending").any()
 
@@ -196,7 +198,7 @@ def test_retry_window(mdb):
     df = mdb.get_underlyings()
     df.loc[df["key"] == "JP0000000002", "mapped_at"] = "2026-12-28T00:00:00+00:00"
     mdb.save_underlyings(df)
-    assert map_symbols(mdb, FakeFigi(), NOW) == {"mapped": 0, "unmapped": 0, "remaining": 0, "rate_limited": False}
+    assert map_symbols(mdb, FakeFigi(), NOW) == {"mapped": 0, "unmapped": 0, "remaining": 0, "rate_limited": False, "error": None}
     df.loc[df["key"] == "JP0000000002", "mapped_at"] = "2026-12-23T00:00:00+00:00"
     mdb.save_underlyings(df)
     fig = FakeFigi()
@@ -224,3 +226,42 @@ def test_lock(mdb):
         os.close(fd)
     with underlyings_lock(mdb):
         pass
+
+
+def test_two_chunks(mdb):
+    fig = FakeFigi(batch_size=2)
+    res = map_symbols(mdb, fig, NOW)
+    assert len(fig.calls) == 2 and [len(c) for c in fig.calls] == [2, 1]
+    assert res == {"mapped": 2, "unmapped": 1, "remaining": 0, "rate_limited": False, "error": None}
+
+
+def test_cusip_job(tmp_path):
+    d = Database(str(tmp_path))
+    d.save_fund_holdings("F1", "2026-06-30", _h([{"cusip": "123456789", "holding_ticker": "XX", "country": "JP"}]),
+                         source="edgar")
+    sync_underlyings(d)
+    fig = FakeFigi()
+    map_symbols(d, fig, NOW)
+    assert fig.calls[0] == [{"idType": "ID_CUSIP", "idValue": "123456789"}]
+
+
+def test_deadline_passed_sends_nothing(mdb):
+    fig = FakeFigi()
+    res = map_symbols(mdb, fig, NOW, deadline=0.0)
+    assert fig.calls == [] and res["remaining"] == 3 and res["mapped"] == 0
+
+
+def test_runtime_error_stops_with_error(mdb):
+    fig = FakeFigi(batch_size=1, fail_on=2, exc=lambda: RuntimeError("boom"))
+    res = map_symbols(mdb, fig, NOW)
+    assert res["error"] == "boom" and res["rate_limited"] is False and res["remaining"] == 2
+    df = mdb.get_underlyings()
+    assert (df["symbol_source"] == "pending").sum() == 2 and df["mapped_at"].notna().sum() == 1
+
+
+def test_unparseable_mapped_at_is_stale(mdb):
+    map_symbols(mdb, FakeFigi(), NOW)
+    df = mdb.get_underlyings()
+    df.loc[df["key"] == "JP0000000002", "mapped_at"] = "garbage"
+    mdb.save_underlyings(df)
+    assert map_symbols(mdb, FakeFigi(), NOW)["unmapped"] == 1

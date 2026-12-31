@@ -14,6 +14,7 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 
 import pandas as pd
+import requests
 
 from src.data.openfigi import RateLimited
 from src.data.symbols import choose_listing, currency_of, us_symbol, yf_symbol
@@ -232,7 +233,10 @@ def _parse(ts: str) -> datetime:
 def _stale(mapped_at, now: str, retry_days: int) -> bool:
     if mapped_at is None:
         return True
-    return _parse(mapped_at) < _parse(now) - timedelta(days=retry_days)
+    try:
+        return _parse(mapped_at) < _parse(now) - timedelta(days=retry_days)
+    except (TypeError, ValueError):
+        return True
 
 
 def _apply_result(df: pd.DataFrame, i, res: dict, now: str) -> bool:
@@ -266,6 +270,7 @@ def map_symbols(db: Database, client, now: str, deadline: float | None = None, r
     mapped = unmapped = 0
     done = 0
     rate_limited = False
+    error = None
     size = client.batch_size
     for start in range(0, len(todo), size):
         if deadline is not None and time.monotonic() > deadline:
@@ -281,6 +286,9 @@ def map_symbols(db: Database, client, now: str, deadline: float | None = None, r
         except RateLimited:
             rate_limited = True
             break
+        except (RuntimeError, requests.RequestException, ValueError) as exc:
+            error = str(exc)
+            break
         for i, res in zip(chunk, results):
             if _apply_result(df, i, res, now):
                 mapped += 1
@@ -289,4 +297,4 @@ def map_symbols(db: Database, client, now: str, deadline: float | None = None, r
         done += len(chunk)
         db.save_underlyings(df)
     return {"mapped": mapped, "unmapped": unmapped, "remaining": len(todo) - done,
-            "rate_limited": rate_limited}
+            "rate_limited": rate_limited, "error": error}
