@@ -47,6 +47,7 @@ function UploadCard(
   const [fileKey, setFileKey] = useState(0)
   const [asOf, setAsOf] = useState(todayIso)
   const [busy, setBusy] = useState(false)
+  const inFlight = useRef(false)
   const [error, setError] = useState<string | null>(null)
   const [done, setDone] = useState<string | null>(null)
   const today = todayIso()
@@ -58,9 +59,10 @@ function UploadCard(
   }
 
   const upload = () => {
-    if (csvText === null) return
+    if (csvText === null || inFlight.current) return
     if (!asOf) { setError('Pick the as-of date.'); return }
     if (asOf > today) { setError('The as-of date can’t be in the future.'); return }
+    inFlight.current = true
     setError(null); setDone(null); setBusy(true)
     uploadFundHoldingsCsv(fund.ticker, asOf, csvText, dataDir)
       .then(() => {
@@ -69,7 +71,7 @@ function UploadCard(
         onUploaded()
       })
       .catch((e) => setError(asError(e).message))
-      .finally(() => setBusy(false))
+      .finally(() => { inFlight.current = false; setBusy(false) })
   }
 
   return (
@@ -126,13 +128,17 @@ function FundPanel(
   const [q, setQ] = useState('')
   const [offset, setOffset] = useState(0)
   const [loaded, setLoaded] = useState<{ key: string; page?: HoldingsPage; error?: ApiError } | null>(null)
+  const [nonce, setNonce] = useState(0) // bumped when the stored rows may have changed under the same key
+  const deleteInFlight = useRef(false)
   const [confirming, setConfirming] = useState<string | null>(null)
   const [deleting, setDeleting] = useState(false)
   const [deleteError, setDeleteError] = useState<string | null>(null)
 
   const selected = fund.snapshots.find((s) => snapKey(s) === selKey) ?? fund.in_use
   const query = q.trim()
-  const key = selected ? `${snapKey(selected)}|${query}|${offset}` : ''
+  const key = selected
+    ? `${snapKey(selected)}|${selected.holdings}|${selected.filing_id ?? ''}|${query}|${offset}|${nonce}`
+    : ''
 
   useEffect(() => {
     if (!selected) return
@@ -155,14 +161,16 @@ function FundPanel(
   const pageError = !loading ? loaded?.error ?? null : null
 
   const remove = (s: FundSnapshotInfo) => {
+    if (deleteInFlight.current) return
+    deleteInFlight.current = true
     setDeleteError(null); setDeleting(true)
     deleteFundHoldingsSnapshot(fund.ticker, s.as_of_date, s.source, dataDir)
       .then(async () => {
-        setConfirming(null); setSelKey(null); setOffset(0)
+        setConfirming(null); setSelKey(null); setOffset(0); setNonce((n) => n + 1)
         await onChanged()
       })
       .catch((e) => setDeleteError(asError(e).message))
-      .finally(() => setDeleting(false))
+      .finally(() => { deleteInFlight.current = false; setDeleting(false) })
   }
 
   return (
@@ -283,7 +291,7 @@ function FundPanel(
         </>
       )}
 
-      <UploadCard fund={fund} dataDir={dataDir} onUploaded={() => { setSelKey(null); setOffset(0); void onChanged() }} />
+      <UploadCard fund={fund} dataDir={dataDir} onUploaded={() => { setSelKey(null); setOffset(0); setNonce((n) => n + 1); void onChanged() }} />
     </section>
   )
 }
