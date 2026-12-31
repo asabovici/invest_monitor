@@ -182,6 +182,15 @@ CROSS_ASSET_BETAS: dict[str, float] = {
 # CDs track cash but with slightly higher rate sensitivity.
 WEALTH_MC_ASSET_TYPES: list[str] = ["Stock", "ETF", "Bond", "Fund", "Cash", "CD"]
 
+# Forward-looking defaults for the wealth projection, percent per year. The
+# Streamlit dashboard (src/app.py) keeps its own copy of these numbers.
+WEALTH_DEFAULT_RETURNS: dict[str, float] = {
+    "Stock": 8.0, "ETF": 7.0, "Bond": 3.5, "Fund": 6.0, "Cash": 4.5, "CD": 4.5,
+}
+WEALTH_DEFAULT_VOLS: dict[str, float] = {
+    "Stock": 18.0, "ETF": 14.0, "Bond": 5.0, "Fund": 11.0, "Cash": 0.5, "CD": 0.0,
+}
+
 DEFAULT_ASSET_CORRELATIONS: dict[str, dict[str, float]] = {
     "Stock": {"Stock": 1.00, "ETF":  0.85, "Bond": -0.10, "Fund":  0.70, "Cash": 0.00, "CD": 0.00},
     "ETF":   {"Stock": 0.85, "ETF":  1.00, "Bond": -0.05, "Fund":  0.75, "Cash": 0.00, "CD": 0.00},

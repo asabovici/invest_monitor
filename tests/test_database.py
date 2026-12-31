@@ -4,7 +4,7 @@ import pandas as pd
 import numpy as np
 import pytest
 from src.models import Asset, AssetType, Constituent, Position, Portfolio
-from src.database.database import Database
+from src.database.database import Database, FUND_HOLDINGS_COLUMNS
 
 
 @pytest.fixture
@@ -41,7 +41,10 @@ def test_init_creates_empty_parquet_files(db, tmp_path):
 
 def test_init_assets_has_correct_columns(db, tmp_path):
     df = pd.read_parquet(os.path.join(str(tmp_path), "assets.parquet"))
-    assert list(df.columns) == ["ticker", "name", "asset_type", "currency", "sector"]
+    assert list(df.columns) == [
+        "ticker", "name", "asset_type", "currency", "sector",
+        "income_rate", "payment_frequency", "cusip", "isin", "edgar_id",
+    ]
     assert len(df) == 0
 
 
@@ -181,3 +184,146 @@ def test_no_sqlite3_in_collector_module():
     with open(src_path) as f:
         source = f.read()
     assert "sqlite3" not in source
+
+
+# --- identifiers ---
+
+def test_add_asset_without_identifiers_keeps_stored_ones(db):
+    db.add_asset(Asset("AAPL", AssetType.STOCK, "Apple", cusip="037833100", isin="US0378331005"))
+    db.add_asset(Asset("AAPL", AssetType.STOCK, "Apple"))
+    a = db.get_asset("AAPL")
+    assert (a.cusip, a.isin, a.edgar_id) == ("037833100", "US0378331005", None)
+
+
+def test_update_assets_direct_keeps_identifier_columns_missing_from_frame(db):
+    db.add_asset(Asset("VTI", AssetType.ETF, "Vanguard", cusip="922908769", isin="US9229087690", edgar_id="S000002848"))
+    frame = db.get_all_assets().drop(columns=["cusip", "isin", "edgar_id"])
+    frame.loc[0, "name"] = "Vanguard Total"
+    db.update_assets_direct(frame)
+    a = db.get_asset("VTI")
+    assert a.name == "Vanguard Total"
+    assert (a.cusip, a.isin, a.edgar_id) == ("922908769", "US9229087690", "S000002848")
+
+
+def test_get_asset_reads_identifiers(db):
+    db.add_asset(Asset("VTI", AssetType.ETF, "Vanguard", edgar_id="S000002848"))
+    db.add_asset(Asset("AAPL", AssetType.STOCK, "Apple"))
+    assert db.get_asset("VTI").edgar_id == "S000002848"
+    assert db.get_asset("AAPL").isin is None
+    df = db.get_all_assets().set_index("ticker")
+    assert df.loc["AAPL", "isin"] is None
+
+
+# ── Fund holdings source ──────────────────────────────────────────────────────
+
+def _holdings(*tickers, weight=0.5):
+    return pd.DataFrame({
+        "holding_ticker": list(tickers),
+        "holding_name": [t + " Inc" for t in tickers],
+        "weight": [weight] * len(tickers),
+        "sector": ["Technology"] * len(tickers),
+        "asset_type": ["Stock"] * len(tickers),
+    })
+
+
+def test_fund_holdings_migration_marks_old_rows_csv(tmp_path):
+    pd.DataFrame({
+        "fund_ticker": ["VTI", "VTI"], "as_of_date": ["2026-05-13"] * 2,
+        "holding_ticker": ["AAPL", "MSFT"], "holding_name": ["A", "M"],
+        "weight": [0.5, 0.5], "sector": ["Tech", "Tech"], "asset_type": ["Stock"] * 2,
+    }).to_parquet(tmp_path / "fund_holdings.parquet", index=False)
+    d = Database(str(tmp_path))
+    df = pd.read_parquet(tmp_path / "fund_holdings.parquet")
+    assert (df["source"] == "csv").all()
+    assert len(d.get_fund_holdings("VTI")) == 2
+
+
+def test_get_fund_holdings_defaults_to_csv_only(db):
+    db.save_fund_holdings("VTI", "2026-05-13", _holdings("AAPL"))
+    db.save_fund_holdings("VTI", "2026-09-30", _holdings("MSFT"), source="edgar", filing_id="0001")
+    assert db.get_fund_holdings("VTI")["holding_ticker"].tolist() == ["AAPL"]
+    both = db.get_fund_holdings("VTI", sources=("csv", "edgar"))
+    assert both["holding_ticker"].tolist() == ["MSFT"]
+    assert db.list_fund_holdings_dates("VTI") == ["2026-05-13"]
+    assert db.list_fund_holdings_dates("VTI", sources=("csv", "edgar")) == ["2026-09-30", "2026-05-13"]
+    assert db.list_funds_with_holdings() == ["VTI"]
+
+
+def test_save_same_date_other_source_keeps_both(db):
+    db.save_fund_holdings("VTI", "2026-09-30", _holdings("AAPL"))
+    db.save_fund_holdings("VTI", "2026-09-30", _holdings("MSFT"), source="edgar")
+    db.save_fund_holdings("VTI", "2026-09-30", _holdings("NVDA"))  # replaces csv only
+    assert db.get_fund_holdings("VTI", "2026-09-30")["holding_ticker"].tolist() == ["NVDA"]
+    edgar = db.get_fund_holdings("VTI", "2026-09-30", sources=("edgar",))
+    assert edgar["holding_ticker"].tolist() == ["MSFT"]
+
+
+def test_delete_defaults_to_csv(db):
+    db.save_fund_holdings("VTI", "2026-09-30", _holdings("AAPL"))
+    db.save_fund_holdings("VTI", "2026-09-30", _holdings("MSFT"), source="edgar")
+    db.delete_fund_holdings("VTI", "2026-09-30")
+    assert db.get_fund_holdings("VTI", sources=("csv",)).empty
+    assert len(db.get_fund_holdings("VTI", sources=("edgar",))) == 1
+
+
+def test_list_fund_holdings_snapshots_counts_rows(db):
+    db.save_fund_holdings("VTI", "2026-05-13", _holdings("AAPL", "MSFT"))
+    db.save_fund_holdings("VTI", "2026-09-30", _holdings("AAPL"), source="edgar", filing_id="f1")
+    snaps = db.list_fund_holdings_snapshots()
+    assert list(snaps.columns) == ["fund_ticker", "as_of_date", "source", "filing_id", "holdings"]
+    got = {(r.as_of_date, r.source): r.holdings for r in snaps.itertuples()}
+    assert got == {("2026-05-13", "csv"): 2, ("2026-09-30", "edgar"): 1}
+    assert snaps[snaps["source"] == "edgar"]["filing_id"].iloc[0] == "f1"
+
+
+def test_fund_holdings_dtypes_roundtrip(db, tmp_path):
+    db.save_fund_holdings("VTI", "2026-05-13", _holdings("AAPL"))
+    full = _holdings("MSFT")
+    full["value_usd"] = [10.0]
+    full["coupon"] = [1.5]
+    full["is_derivative"] = [False]
+    db.save_fund_holdings("VTI", "2026-09-30", full, source="edgar")
+    df = pd.read_parquet(tmp_path / "fund_holdings.parquet")
+    assert len(df) == 2
+    for c in ("weight", "value_usd", "coupon"):
+        assert pd.api.types.is_float_dtype(df[c])
+    assert list(df.columns) == FUND_HOLDINGS_COLUMNS
+
+
+def test_record_holdings_refresh_upserts(db):
+    assert db.get_holdings_refresh().empty
+    db.record_holdings_refresh("VTI", "error", "boom")
+    db.record_holdings_refresh("VTI", "ok", filing_id="f9")
+    db.record_holdings_refresh("SPY", "not_found")
+    r = db.get_holdings_refresh().set_index("fund_ticker")
+    assert list(db.get_holdings_refresh().columns) == ["fund_ticker", "last_tried_at", "status", "message", "filing_id"]
+    assert len(r) == 2
+    assert r.loc["VTI", "status"] == "ok" and r.loc["VTI", "filing_id"] == "f9"
+    assert r.loc["SPY", "status"] == "not_found"
+
+
+def test_fund_holdings_and_refresh_writes_leave_no_temp_files(tmp_path):
+    import os
+    db = Database(data_dir=str(tmp_path))
+    h = pd.DataFrame([{"holding_ticker": "AAPL", "holding_name": "Apple", "weight": 1.0, "sector": "", "asset_type": "EC"}])
+    db.save_fund_holdings("VTI", "2026-09-30", h, source="edgar", filing_id="f")
+    db.record_holdings_refresh("VTI", "ok")
+    db.delete_fund_holdings("VTI", "2026-09-30", "edgar")
+    db.record_holdings_refresh("VTI", "unchanged")
+    assert db.get_fund_holdings("VTI", sources=("edgar",)).empty
+    assert db.get_holdings_refresh().iloc[0]["status"] == "unchanged"
+    assert not [f for f in os.listdir(tmp_path) if f.startswith(".tmp-")]
+
+
+def test_atomic_parquet_write_keeps_default_file_mode(tmp_path):
+    import os
+
+    import pandas as pd
+
+    from src.database.database import _write_parquet_atomic
+
+    plain = tmp_path / "plain.parquet"
+    pd.DataFrame({"a": [1]}).to_parquet(plain, index=False)
+    atomic = tmp_path / "atomic.parquet"
+    _write_parquet_atomic(pd.DataFrame({"a": [1]}), str(atomic))
+    assert os.stat(atomic).st_mode & 0o777 == os.stat(plain).st_mode & 0o777

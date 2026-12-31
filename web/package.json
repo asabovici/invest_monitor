@@ -1,0 +1,34 @@
+{
+  "name": "web",
+  "description": "A lean React + Vite starter that grows into anything. A built-in capability router reads what you ask for, then enables the right Rayfin services, installs the right modules, and activates the right skills \u2014 Fabric analytics dashboards, CRUD apps, or functions.",
+  "license": "MIT",
+  "author": "Microsoft",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "workspaces": [
+    "packages/*"
+  ],
+  "template": {
+    "name": "universal-app",
+    "displayName": "\u2728 Use default template",
+    "description": "A lean React + Vite starter that grows into anything. A built-in capability router reads what you ask for, then enables the right Rayfin services, installs the right modules, and activates the right skills \u2014 CRUD apps, functions, charts, or Fabric analytics dashboards.",
+    "hidden": true
+  },
+  "scripts": {
+    "dev": "RAYFIN_TELEMETRY_OPTOUT=1 rayfin-local serve",
+    "dev:frontend": "npm run -w @rayfin-app/frontend dev",
+    "build": "npm run -w @rayfin-app/frontend build",
+    "lint": "npm run -w @rayfin-app/frontend lint",
+    "preview": "npm run -w @rayfin-app/frontend preview",
+    "typecheck": "tsc -b"
+  },
+  "devDependencies": {
+    "@microsoft/rayfin-cli": "^2.1.0",
+    "@microsoft/rayfin-guide": "^2.1.0",
+    "typescript": "~6.0.2"
+  }
+}

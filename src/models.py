@@ -37,6 +37,10 @@ class Asset:
     # Only meaningful for Bond and CD; defaults to 1 elsewhere.
     payment_frequency: int = 1
     constituents: List[Constituent] = field(default_factory=list)
+    # Security identifiers; None means unknown.
+    cusip: Optional[str] = None
+    isin: Optional[str] = None
+    edgar_id: Optional[str] = None
 
     def is_composite(self) -> bool:
         return len(self.constituents) > 0

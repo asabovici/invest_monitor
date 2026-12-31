@@ -1,4 +1,5 @@
 import os
+import tempfile
 import pandas as pd
 import duckdb
 from typing import List, Optional
@@ -10,6 +11,14 @@ PORTFOLIOS_FILE = "portfolios.parquet"
 POSITIONS_FILE = "positions.parquet"
 TRADES_FILE = "trades.parquet"
 FUND_HOLDINGS_FILE = "fund_holdings.parquet"
+FUND_HOLDINGS_REFRESH_FILE = "fund_holdings_refresh.parquet"
+FUND_HOLDINGS_COLUMNS = [
+    "fund_ticker", "as_of_date", "holding_ticker", "holding_name", "weight", "sector", "asset_type",
+    "cusip", "isin", "lei", "value_usd", "asset_category", "issuer_category", "country", "currency",
+    "payoff", "is_derivative", "maturity_date", "coupon", "source", "filing_id",
+]
+_FUND_HOLDINGS_FLOAT_COLUMNS = ("weight", "value_usd", "coupon")
+HOLDINGS_REFRESH_COLUMNS = ["fund_ticker", "last_tried_at", "status", "message", "filing_id"]
 FUND_PROFILES_FILE = "fund_profiles.parquet"
 SECTOR_BETAS_FILE  = "sector_betas.parquet"
 DAILY_SECURITY_METRICS_FILE   = "daily_security_metrics.parquet"
@@ -22,24 +31,46 @@ PORTFOLIO_GROUPS_FILE         = "portfolio_groups.parquet"
 PRICES_DIR = "prices"
 
 
+# os.umask can only be read by setting it, which is process-wide and racy with other
+# threads creating files. Read it once at import, before any server threads exist.
+_UMASK = os.umask(0)
+os.umask(_UMASK)
+
+
+def _write_parquet_atomic(df: pd.DataFrame, path: str) -> None:
+    """Write ``df`` to a temp file beside ``path`` and ``os.replace`` it in, so readers never see a partial file."""
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path) or ".", prefix=".tmp-", suffix=".parquet")
+    os.close(fd)
+    try:
+        df.to_parquet(tmp, index=False)
+        os.chmod(tmp, 0o666 & ~_UMASK)  # mkstemp creates 0600; keep the default mode of a normal write
+        os.replace(tmp, path)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+        raise
+
+
 class Database:
     def __init__(self, data_dir: str = "data"):
         self.data_dir = data_dir
         self._init_store()
 
-    # Default backfill values for columns added via schema migrations.
-    _MIGRATION_DEFAULTS = {"income_rate": 0.0, "payment_frequency": 1}
+    # Default backfill values for columns added via schema migrations. Keyed by column name
+    # across all tables: "source" only exists on fund_holdings.
+    _MIGRATION_DEFAULTS = {"income_rate": 0.0, "payment_frequency": 1, "source": "csv"}
 
     def _init_store(self):
         os.makedirs(os.path.join(self.data_dir, PRICES_DIR), exist_ok=True)
 
         defaults = {
-            self._assets_path(): ["ticker", "name", "asset_type", "currency", "sector", "income_rate", "payment_frequency"],
+            self._assets_path(): ["ticker", "name", "asset_type", "currency", "sector", "income_rate", "payment_frequency", "cusip", "isin", "edgar_id"],
             self._constituents_path(): ["parent_ticker", "constituent_ticker", "weight"],
             self._portfolios_path(): ["name", "created_at"],
             self._positions_path(): ["portfolio_name", "ticker", "quantity", "cost_basis"],
             self._trades_path(): ["trade_id", "portfolio_name", "ticker", "side", "quantity", "trade_price", "trade_date"],
-            self._fund_holdings_path(): ["fund_ticker", "as_of_date", "holding_ticker", "holding_name", "weight", "sector", "asset_type"],
+            self._fund_holdings_path(): FUND_HOLDINGS_COLUMNS,
+            self._fund_holdings_refresh_path(): HOLDINGS_REFRESH_COLUMNS,
             self._fund_profiles_path(): ["fund_ticker", "as_of_date", "category", "key", "weight"],
             self._sector_betas_path(): ["sector_a", "sector_b", "beta", "as_of_date"],
             self._daily_security_metrics_path(): [
@@ -96,6 +127,9 @@ class Database:
     def _fund_holdings_path(self) -> str:
         return os.path.join(self.data_dir, FUND_HOLDINGS_FILE)
 
+    def _fund_holdings_refresh_path(self) -> str:
+        return os.path.join(self.data_dir, FUND_HOLDINGS_REFRESH_FILE)
+
     def _fund_profiles_path(self) -> str:
         return os.path.join(self.data_dir, FUND_PROFILES_FILE)
 
@@ -128,8 +162,19 @@ class Database:
 
     # ── Assets ─────────────────────────────────────────────────────────────────
 
+    _IDENTIFIER_COLUMNS = ("cusip", "isin", "edgar_id")
+
     def add_asset(self, asset: Asset):
+        """Upsert an asset. An identifier left at ``None`` keeps the stored value."""
         assets_df = pd.read_parquet(self._assets_path())
+        stored = assets_df[assets_df["ticker"] == asset.ticker]
+        ids = {}
+        for col in self._IDENTIFIER_COLUMNS:
+            value = getattr(asset, col)
+            if value is None and not stored.empty:
+                old = stored.iloc[0][col]
+                value = None if pd.isna(old) else str(old)
+            ids[col] = value
         assets_df = assets_df[assets_df["ticker"] != asset.ticker]
         new_row = pd.DataFrame([{
             "ticker": asset.ticker,
@@ -139,6 +184,7 @@ class Database:
             "sector": asset.sector,
             "income_rate": float(asset.income_rate or 0.0),
             "payment_frequency": int(asset.payment_frequency or 1),
+            **ids,
         }])
         pd.concat([assets_df, new_row], ignore_index=True).to_parquet(self._assets_path(), index=False)
 
@@ -153,6 +199,36 @@ class Database:
             constituents_df = pd.concat([constituents_df, new_constituents], ignore_index=True)
         constituents_df.to_parquet(self._constituents_path(), index=False)
 
+    def get_asset(self, ticker: str) -> Optional[Asset]:
+        """The stored asset for ``ticker`` with its constituents, or ``None``.
+
+        Exact match on ``ticker`` (callers that accept user input resolve case
+        first, see ``src.services.tickers.stored_ticker``).
+        """
+        assets_df = self.get_all_assets()
+        match = assets_df[assets_df["ticker"] == ticker]
+        if match.empty:
+            return None
+        row = match.iloc[0]
+        constituents_df = pd.read_parquet(self._constituents_path())
+        mine = constituents_df[constituents_df["parent_ticker"] == ticker]
+        return Asset(
+            ticker=str(row["ticker"]),
+            name=str(row["name"]),
+            asset_type=AssetType(row["asset_type"]),
+            currency=str(row["currency"]),
+            sector=str(row["sector"]),
+            income_rate=float(row["income_rate"]),
+            payment_frequency=int(row["payment_frequency"]),
+            constituents=[
+                Constituent(ticker=str(c.constituent_ticker), weight=float(c.weight))
+                for c in mine.itertuples()
+            ],
+            cusip=row["cusip"],
+            isin=row["isin"],
+            edgar_id=row["edgar_id"],
+        )
+
     def get_all_tickers(self) -> List[str]:
         return pd.read_parquet(self._assets_path())["ticker"].tolist()
 
@@ -162,10 +238,14 @@ class Database:
         """Upsert a portfolio and replace all its positions."""
         # Upsert portfolio metadata
         portfolios_df = pd.read_parquet(self._portfolios_path())
+        # Keep the original created_at: it orders the portfolio list, and
+        # replacing positions must not make a portfolio look newly created.
+        previous = portfolios_df.loc[portfolios_df["name"] == portfolio.name, "created_at"]
+        created_at = previous.iloc[0] if not previous.empty else pd.Timestamp.now().isoformat()
         portfolios_df = portfolios_df[portfolios_df["name"] != portfolio.name]
         new_portfolio = pd.DataFrame([{
             "name": portfolio.name,
-            "created_at": pd.Timestamp.now().isoformat(),
+            "created_at": created_at,
         }])
         pd.concat([portfolios_df, new_portfolio], ignore_index=True).to_parquet(
             self._portfolios_path(), index=False
@@ -268,12 +348,30 @@ class Database:
         return Portfolio(name=name, positions=positions)
 
     def delete_portfolio(self, name: str):
-        """Remove a portfolio and all its positions."""
+        """Remove a portfolio and every trace of it.
+
+        Deletes its rows from every table keyed by portfolio name: the
+        portfolio itself, positions, trades, group memberships, daily
+        portfolio metrics and daily attribution. Other portfolios are
+        untouched, and a portfolio later created under the same name starts
+        empty. Irreversible; there is no backup.
+        """
+        # The portfolio row goes LAST. If a write fails partway, the portfolio is
+        # still listed, so the delete can be retried; removing it first would
+        # leave its trades behind for a later portfolio of the same name to
+        # inherit, with nothing left to retry against.
+        for path in (
+            self._positions_path(),
+            self._trades_path(),
+            self._portfolio_groups_path(),
+            self._daily_portfolio_metrics_path(),
+            self._daily_attribution_path(),
+        ):
+            df = pd.read_parquet(path)
+            df[df["portfolio_name"] != name].to_parquet(path, index=False)
+
         portfolios_df = pd.read_parquet(self._portfolios_path())
         portfolios_df[portfolios_df["name"] != name].to_parquet(self._portfolios_path(), index=False)
-
-        positions_df = pd.read_parquet(self._positions_path())
-        positions_df[positions_df["portfolio_name"] != name].to_parquet(self._positions_path(), index=False)
 
     # ── Trades ─────────────────────────────────────────────────────────────────
 
@@ -290,9 +388,35 @@ class Database:
 
         side must be 'BUY' or 'SELL'.  Buys use average-cost blending;
         sells reduce quantity (position removed if quantity reaches zero).
+
+        Trades take effect in date order (ties by trade_id), not arrival
+        order. A trade dated before an existing trade in the same ticker
+        is applied by replaying that ticker's ledger; that is refused when
+        the position holds quantity no trade accounts for (an imported
+        opening balance), because a replay would erase it.
+
+        Raises:
+            ValueError: a SELL larger than the quantity held at that point,
+                or a back-dated trade over an opening balance. Nothing is
+                written in either case.
         """
         trades_df = pd.read_parquet(self._trades_path())
         trade_id = int(trades_df["trade_id"].max()) + 1 if not trades_df.empty else 1
+        mine = trades_df[
+            (trades_df["portfolio_name"] == portfolio_name) & (trades_df["ticker"] == ticker)
+        ]
+        new_ts = pd.Timestamp(trade_date)
+        backdated = bool((pd.to_datetime(mine["trade_date"]) > new_ts).any()) if not mine.empty else False
+
+        stored_qty, stored_cost = self._stored_position(portfolio_name, ticker)
+        if not backdated:
+            self._check_sell(ticker, side, quantity, stored_qty)
+            final = self._apply_one(stored_qty, stored_cost, side, quantity, trade_price)
+        else:
+            final = self._replay_with(
+                mine, trade_id, side, quantity, trade_price, trade_date, ticker, stored_qty, stored_cost,
+            )
+
         new_row = pd.DataFrame([{
             "trade_id": trade_id,
             "portfolio_name": portfolio_name,
@@ -303,7 +427,81 @@ class Database:
             "trade_date": trade_date,
         }])
         pd.concat([trades_df, new_row], ignore_index=True).to_parquet(self._trades_path(), index=False)
-        self._apply_trade_to_positions(portfolio_name, ticker, side, quantity, trade_price)
+        self._set_position(portfolio_name, ticker, *final)
+
+    @staticmethod
+    def _apply_one(qty: float, cost: float, side: str, quantity: float, price: float) -> tuple[float, float]:
+        """Position arithmetic for one trade: (new quantity, new cost basis per share)."""
+        if side == "BUY":
+            if qty <= 0:
+                return quantity, price
+            new_qty = qty + quantity
+            return new_qty, round((qty * cost + quantity * price) / new_qty, 6)
+        return qty - quantity, cost  # SELL keeps the average cost
+
+    @staticmethod
+    def _check_sell(ticker: str, side: str, quantity: float, held: float) -> None:
+        if side == "SELL" and quantity > held + 1e-8:
+            raise ValueError(f"cannot sell {quantity:g} {ticker}: only {held:g} held at that point")
+
+    def _stored_position(self, portfolio_name: str, ticker: str) -> tuple[float, float]:
+        positions_df = pd.read_parquet(self._positions_path())
+        row = positions_df[(positions_df["portfolio_name"] == portfolio_name) & (positions_df["ticker"] == ticker)]
+        if row.empty:
+            return 0.0, 0.0
+        return float(row["quantity"].iloc[0]), float(row["cost_basis"].iloc[0])
+
+    def _replay_with(
+        self, existing: pd.DataFrame, trade_id: int, side: str, quantity: float,
+        price: float, trade_date: str, ticker: str, stored_qty: float, stored_cost: float,
+    ) -> tuple[float, float]:
+        """Replay one ticker's ledger plus a back-dated trade, in date order."""
+        def ordered(df: pd.DataFrame) -> pd.DataFrame:
+            return df.assign(_d=pd.to_datetime(df["trade_date"])).sort_values(["_d", "trade_id"])
+
+        def untracked(qty: float, cost: float) -> ValueError:
+            return ValueError(
+                f"cannot back-date a trade in {ticker}: the position holds an opening balance "
+                f"or an edit made outside the ledger that no trade accounts for "
+                f"(stored {stored_qty:g} @ {stored_cost:g}, the trades give {qty:g} @ {cost:g})"
+            )
+
+        qty, cost = 0.0, 0.0
+        for _, r in ordered(existing).iterrows():
+            qty, cost = self._apply_one(qty, cost, str(r["side"]), float(r["quantity"]), float(r["trade_price"]))
+            if qty < -1e-8:
+                # The trades alone sell more than they bought, so something that
+                # is not in the ledger was held. A later BUY would hide that.
+                raise untracked(qty, cost)
+        # A position sold to zero is stored as nothing while its replay still carries
+        # the old average cost, so the cost is only comparable while shares are held.
+        held = stored_qty > 1e-8
+        if abs(qty - stored_qty) > 1e-6 or (held and abs(cost - stored_cost) > 1e-6 * max(1.0, abs(stored_cost))):
+            raise untracked(qty, cost)
+        incoming = pd.DataFrame([{
+            "trade_id": trade_id, "side": side, "quantity": quantity,
+            "trade_price": price, "trade_date": trade_date,
+        }])
+        qty, cost = 0.0, 0.0
+        for _, r in ordered(pd.concat([existing, incoming], ignore_index=True)).iterrows():
+            self._check_sell(ticker, str(r["side"]), float(r["quantity"]), qty)
+            qty, cost = self._apply_one(qty, cost, str(r["side"]), float(r["quantity"]), float(r["trade_price"]))
+        return qty, cost
+
+    def _set_position(self, portfolio_name: str, ticker: str, qty: float, cost: float) -> None:
+        positions_df = pd.read_parquet(self._positions_path())
+        mask = (positions_df["portfolio_name"] == portfolio_name) & (positions_df["ticker"] == ticker)
+        if qty <= 1e-8:
+            positions_df = positions_df[~mask]
+        elif mask.any():
+            positions_df.loc[mask, "quantity"] = qty
+            positions_df.loc[mask, "cost_basis"] = cost
+        else:
+            positions_df = pd.concat([positions_df, pd.DataFrame([{
+                "portfolio_name": portfolio_name, "ticker": ticker,
+                "quantity": qty, "cost_basis": cost,
+            }])], ignore_index=True)
+        positions_df.to_parquet(self._positions_path(), index=False)
 
     def list_trades(self, portfolio_name: Optional[str] = None) -> pd.DataFrame:
         """Return all trades sorted by date descending, optionally filtered by portfolio."""
@@ -320,36 +518,29 @@ class Database:
         quantity: float,
         trade_price: float,
     ) -> None:
-        positions_df = pd.read_parquet(self._positions_path())
-        mask = (positions_df["portfolio_name"] == portfolio_name) & (positions_df["ticker"] == ticker)
-        existing = positions_df[mask]
+        """Apply one trade to the stored position (no ledger write, no checks)."""
+        qty, cost = self._stored_position(portfolio_name, ticker)
+        if side == "SELL" and qty <= 0:
+            return
+        self._set_position(portfolio_name, ticker, *self._apply_one(qty, cost, side, quantity, trade_price))
 
-        if side == "BUY":
-            if existing.empty:
-                new_pos = pd.DataFrame([{
-                    "portfolio_name": portfolio_name,
-                    "ticker": ticker,
-                    "quantity": quantity,
-                    "cost_basis": trade_price,
-                }])
-                positions_df = pd.concat([positions_df, new_pos], ignore_index=True)
-            else:
-                old_qty = float(existing["quantity"].iloc[0])
-                old_cost = float(existing["cost_basis"].iloc[0])
-                new_qty = old_qty + quantity
-                new_cost = (old_qty * old_cost + quantity * trade_price) / new_qty
-                positions_df.loc[mask, "quantity"] = new_qty
-                positions_df.loc[mask, "cost_basis"] = round(new_cost, 6)
-        else:  # SELL
-            if not existing.empty:
-                old_qty = float(existing["quantity"].iloc[0])
-                new_qty = old_qty - quantity
-                if new_qty <= 1e-8:
-                    positions_df = positions_df[~mask]
-                else:
-                    positions_df.loc[mask, "quantity"] = new_qty
+    def get_position(self, portfolio_name: str, ticker: str) -> tuple[float, float] | None:
+        """``(quantity, cost basis per share)`` of one position, or ``None`` if not held."""
+        qty, cost = self._stored_position(portfolio_name, ticker)
+        return None if qty <= 1e-8 else (qty, cost)
 
-        positions_df.to_parquet(self._positions_path(), index=False)
+    def set_position(self, portfolio_name: str, ticker: str, quantity: float, cost_basis: float) -> None:
+        """Set one position exactly. A quantity at or below 1e-8 removes it.
+
+        Writes the positions table only: no trade is recorded and no asset is
+        touched.
+        """
+        self._set_position(portfolio_name, ticker, quantity, cost_basis)
+
+    def add_to_position(self, portfolio_name: str, ticker: str, quantity: float, cost_basis: float) -> None:
+        """Add shares to a position, blending the average cost (a BUY without a ledger row)."""
+        qty, cost = self._stored_position(portfolio_name, ticker)
+        self._set_position(portfolio_name, ticker, *self._apply_one(qty, cost, "BUY", quantity, cost_basis))
 
     def update_positions_direct(self, portfolio_name: str, rows: list[dict]) -> None:
         """Replace positions for a portfolio with the given rows.
@@ -384,10 +575,23 @@ class Database:
             )
         else:
             df["payment_frequency"] = 1
+        for col in self._IDENTIFIER_COLUMNS:
+            if col not in df.columns:
+                df[col] = None
+            df[col] = df[col].astype(object).where(df[col].notna() & (df[col] != ""), None)
         return df
 
     def update_assets_direct(self, assets_df: pd.DataFrame) -> None:
-        """Overwrite the assets table with the supplied DataFrame."""
+        """Overwrite the assets table with the supplied DataFrame.
+
+        Identifier columns absent from the frame are kept from the stored table by ticker.
+        """
+        missing = [c for c in self._IDENTIFIER_COLUMNS if c not in assets_df.columns]
+        if missing:
+            stored = self.get_all_assets().drop_duplicates("ticker").set_index("ticker")
+            assets_df = assets_df.copy()
+            for col in missing:
+                assets_df[col] = assets_df["ticker"].map(stored[col])
         assets_df.to_parquet(self._assets_path(), index=False)
 
     # ── Prices ─────────────────────────────────────────────────────────────────
@@ -412,47 +616,105 @@ class Database:
 
     # ── Fund holdings (lookthrough) ────────────────────────────────────────────
 
-    def save_fund_holdings(self, fund_ticker: str, as_of_date: str, holdings: pd.DataFrame) -> None:
+    def _read_fund_holdings(self) -> pd.DataFrame:
+        df = pd.read_parquet(self._fund_holdings_path())
+        for c in _FUND_HOLDINGS_FLOAT_COLUMNS:
+            df[c] = df[c].astype(float)
+        return df
+
+    def save_fund_holdings(
+        self,
+        fund_ticker: str,
+        as_of_date: str,
+        holdings: pd.DataFrame,
+        source: str = "csv",
+        filing_id: Optional[str] = None,
+    ) -> None:
         """Store a holdings snapshot for a fund/ETF.
 
-        holdings must have columns: holding_ticker, holding_name, weight, sector, asset_type.
-        Replaces any existing snapshot for the same (fund_ticker, as_of_date).
+        holdings needs holding_ticker, holding_name, weight, sector, asset_type; any other
+        FUND_HOLDINGS_COLUMNS missing from it are stored as None.
+        Replaces any existing snapshot for the same (fund_ticker, as_of_date, source).
         """
-        df = pd.read_parquet(self._fund_holdings_path())
-        df = df[~((df["fund_ticker"] == fund_ticker) & (df["as_of_date"] == as_of_date))]
+        df = self._read_fund_holdings()
+        same = (df["fund_ticker"] == fund_ticker) & (df["as_of_date"] == as_of_date) & (df["source"] == source)
+        df = df[~same]
         new_rows = holdings.copy()
         new_rows["fund_ticker"] = fund_ticker
         new_rows["as_of_date"] = as_of_date
-        new_rows = new_rows[["fund_ticker", "as_of_date", "holding_ticker", "holding_name", "weight", "sector", "asset_type"]]
-        pd.concat([df, new_rows], ignore_index=True).to_parquet(self._fund_holdings_path(), index=False)
+        new_rows["source"] = source
+        new_rows["filing_id"] = filing_id
+        for c in FUND_HOLDINGS_COLUMNS:
+            if c not in new_rows.columns:
+                new_rows[c] = None
+        new_rows = new_rows[FUND_HOLDINGS_COLUMNS]
+        out = pd.concat([df.astype(object), new_rows.astype(object)], ignore_index=True)
+        for c in _FUND_HOLDINGS_FLOAT_COLUMNS:
+            out[c] = out[c].astype(float)
+        _write_parquet_atomic(out, self._fund_holdings_path())
 
-    def get_fund_holdings(self, fund_ticker: str, as_of_date: Optional[str] = None) -> pd.DataFrame:
-        """Return holdings for a fund.  If as_of_date is None, returns the latest snapshot."""
-        df = pd.read_parquet(self._fund_holdings_path())
-        df = df[df["fund_ticker"] == fund_ticker]
+    def get_fund_holdings(
+        self, fund_ticker: str, as_of_date: Optional[str] = None, sources: tuple = ("csv",)
+    ) -> pd.DataFrame:
+        """Return holdings for a fund.  If as_of_date is None, returns the latest snapshot.
+
+        Only rows from ``sources`` are considered (CSV uploads by default).
+        """
+        df = self._read_fund_holdings()
+        df = df[(df["fund_ticker"] == fund_ticker) & df["source"].isin(sources)]
         if df.empty:
             return df
         if as_of_date is None:
             as_of_date = df["as_of_date"].max()
         return df[df["as_of_date"] == as_of_date].reset_index(drop=True)
 
-    def list_fund_holdings_dates(self, fund_ticker: str) -> List[str]:
+    def list_fund_holdings_dates(self, fund_ticker: str, sources: tuple = ("csv",)) -> List[str]:
         """Return all snapshot dates for a fund, newest first."""
         df = pd.read_parquet(self._fund_holdings_path())
-        dates = df[df["fund_ticker"] == fund_ticker]["as_of_date"].unique().tolist()
-        return sorted(dates, reverse=True)
+        df = df[(df["fund_ticker"] == fund_ticker) & df["source"].isin(sources)]
+        return sorted(df["as_of_date"].unique().tolist(), reverse=True)
 
-    def delete_fund_holdings(self, fund_ticker: str, as_of_date: str) -> None:
+    def delete_fund_holdings(self, fund_ticker: str, as_of_date: str, source: str = "csv") -> None:
         """Remove a specific holdings snapshot."""
         df = pd.read_parquet(self._fund_holdings_path())
-        df[~((df["fund_ticker"] == fund_ticker) & (df["as_of_date"] == as_of_date))].to_parquet(
-            self._fund_holdings_path(), index=False
-        )
+        same = (df["fund_ticker"] == fund_ticker) & (df["as_of_date"] == as_of_date) & (df["source"] == source)
+        _write_parquet_atomic(df[~same], self._fund_holdings_path())
 
-    def list_funds_with_holdings(self) -> List[str]:
+    def list_funds_with_holdings(self, sources: tuple = ("csv",)) -> List[str]:
         """Return all fund tickers that have at least one holdings snapshot."""
         df = pd.read_parquet(self._fund_holdings_path())
-        return df["fund_ticker"].unique().tolist()
+        return df[df["source"].isin(sources)]["fund_ticker"].unique().tolist()
+
+    def list_fund_holdings_snapshots(self) -> pd.DataFrame:
+        """One row per (fund_ticker, as_of_date, source) with its filing_id and holding count."""
+        df = pd.read_parquet(self._fund_holdings_path())
+        cols = ["fund_ticker", "as_of_date", "source", "filing_id", "holdings"]
+        if df.empty:
+            return pd.DataFrame(columns=cols)
+        g = df.groupby(["fund_ticker", "as_of_date", "source"], dropna=False)
+        out = g.agg(filing_id=("filing_id", "first"), holdings=("holding_ticker", "size")).reset_index()
+        return out[cols]
+
+    def record_holdings_refresh(
+        self, fund_ticker: str, status: str, message: str = "", filing_id: Optional[str] = None
+    ) -> None:
+        """Upsert the last refresh attempt for a fund (status: ok | unchanged | not_found | error)."""
+        df = pd.read_parquet(self._fund_holdings_refresh_path())
+        df = df[df["fund_ticker"] != fund_ticker]
+        row = pd.DataFrame([{
+            "fund_ticker": fund_ticker,
+            "last_tried_at": pd.Timestamp.now(tz="UTC").isoformat(),
+            "status": status,
+            "message": message,
+            "filing_id": filing_id,
+        }])
+        _write_parquet_atomic(
+            pd.concat([df.astype(object), row.astype(object)], ignore_index=True),
+            self._fund_holdings_refresh_path(),
+        )
+
+    def get_holdings_refresh(self) -> pd.DataFrame:
+        return pd.read_parquet(self._fund_holdings_refresh_path())
 
     # ── Fund profiles (asset class + sector weightings) ───────────────────────
 
@@ -579,10 +841,34 @@ class Database:
             existing = existing[~old_keys.isin(new_keys)]
         pd.concat([existing, df], ignore_index=True).to_parquet(path, index=False)
 
+    @staticmethod
+    def _replace_parquet(path: str, df: pd.DataFrame, scope_cols: List[str]) -> None:
+        """Replace every stored row whose scope appears in ``df``.
+
+        Use this instead of ``_upsert_parquet`` for frames carrying
+        path-dependent columns — a running compound like ``cum_return`` or
+        ``max_drawdown`` is only meaningful relative to the start of the
+        series it was computed over. Merging such a column per-date leaves
+        rows compounded from different baselines in one series, which
+        silently reports a wrong total. Replacing by scope keeps each
+        series whole and single-baselined.
+
+        No-op when ``df`` is empty, so a failed recompute cannot delete a
+        portfolio's stored history.
+        """
+        if df is None or df.empty:
+            return
+        existing = pd.read_parquet(path)
+        if not existing.empty:
+            new_scopes = pd.MultiIndex.from_frame(df[scope_cols].drop_duplicates())
+            old_scopes = pd.MultiIndex.from_frame(existing[scope_cols])
+            existing = existing[~old_scopes.isin(new_scopes)]
+        pd.concat([existing, df], ignore_index=True).to_parquet(path, index=False)
+
     def save_daily_security_metrics(self, df: pd.DataFrame) -> None:
-        """Upsert daily per-ticker metrics keyed on (date, ticker)."""
-        self._upsert_parquet(
-            self._daily_security_metrics_path(), df, ["date", "ticker"],
+        """Replace each ticker's whole series (it carries ``cum_return``)."""
+        self._replace_parquet(
+            self._daily_security_metrics_path(), df, ["ticker"],
         )
 
     def get_daily_security_metrics(
@@ -603,9 +889,13 @@ class Database:
         return pd.to_datetime(df["date"]).max()
 
     def save_daily_portfolio_metrics(self, df: pd.DataFrame) -> None:
-        """Upsert daily per-portfolio metrics keyed on (date, portfolio_name)."""
-        self._upsert_parquet(
-            self._daily_portfolio_metrics_path(), df, ["date", "portfolio_name"],
+        """Replace each portfolio's whole series.
+
+        Carries ``cum_return``, ``drawdown`` and ``max_drawdown``, all
+        path-dependent — see :meth:`_replace_parquet`.
+        """
+        self._replace_parquet(
+            self._daily_portfolio_metrics_path(), df, ["portfolio_name"],
         )
 
     def get_daily_portfolio_metrics(
@@ -626,9 +916,15 @@ class Database:
         return pd.to_datetime(df["date"]).max()
 
     def save_daily_attribution(self, df: pd.DataFrame) -> None:
-        """Upsert daily attribution keyed on (date, portfolio_name, ticker)."""
-        self._upsert_parquet(
-            self._daily_attribution_path(), df, ["date", "portfolio_name", "ticker"],
+        """Replace each portfolio's whole attribution set.
+
+        Per-row ``contribution_to_return`` is path-independent, but readers
+        sum it over a window, so a row set mixed from runs with different
+        position sets double-counts. The series is replaced as a unit for
+        the same reason the portfolio metrics are.
+        """
+        self._replace_parquet(
+            self._daily_attribution_path(), df, ["portfolio_name"],
         )
 
     def get_daily_attribution(

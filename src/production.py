@@ -60,6 +60,13 @@ def _refresh_fund_profiles_job(db: Database) -> dict:
     return {"refreshed": refreshed, "failed": failed}
 
 
+def _refresh_fund_holdings_job(db: Database) -> dict:
+    from src.data.edgar import EdgarClient
+    from src.data.fund_holdings_refresh import refresh_fund_holdings
+
+    return refresh_fund_holdings(db, EdgarClient())
+
+
 JobCallable = Callable[[Database], dict]
 
 
@@ -83,6 +90,11 @@ JOB_REGISTRY: dict[str, dict[str, Any]] = {
         "callable":         _refresh_fund_profiles_job,
         "interval_minutes": 60 * 24 * 7,       # weekly
         "description":      "Fetch yfinance asset_classes + sector_weightings for held ETFs/Funds.",
+    },
+    "refresh_fund_holdings": {
+        "callable":         _refresh_fund_holdings_job,
+        "interval_minutes": 60 * 24 * 7,       # weekly
+        "description":      "Fetch the latest SEC N-PORT holdings for held ETFs and funds.",
     },
 }
 

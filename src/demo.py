@@ -3,15 +3,23 @@ so live portfolios stay hidden when showing off the app.
 """
 import os
 import shutil
+from datetime import date, timedelta
 from typing import List, Tuple
 
 import numpy as np
 import pandas as pd
 
+from src.attribution import AttributionEngine
 from src.database import Database
+from src.identifiers import isin_check_digit
 from src.models import Asset, AssetType, Portfolio, Position
 
 DEMO_DATA_DIR = "data_demo"
+
+# Files a reset leaves in place. Sector betas are 20 years of sector ETF data
+# from Yahoo Finance (read by Streamlit's Stress tab): market data, not demo
+# data, and they can't be rebuilt offline.
+KEPT_ON_RESET: tuple[str, ...] = ("sector_betas.parquet",)
 
 # Each row: (ticker, name, asset_type, sector, qty, cost_basis,
 #            income_rate, payment_frequency).
@@ -41,15 +49,81 @@ DEMO_PORTFOLIOS: dict[str, List[_AssetRow]] = {
 }
 
 
+def _demo_isin(body9: str) -> str:
+    """A made-up ISIN: prefix XS, a 9-character body and a computed check digit."""
+    body11 = "XS" + body9
+    return body11 + isin_check_digit(body11)
+
+
+# Made-up ISINs for the demo stocks; they appear on the fund rows that hold them.
+DEMO_ISINS: dict[str, str] = {
+    "ACME": _demo_isin("000000011"),
+    "BDRK": _demo_isin("000000022"),
+    "CRST": _demo_isin("000000033"),
+}
+_OUTSIDE_ISIN = _demo_isin("000000044")
+
+
+def _equity_holdings(weights: dict[str, float]) -> pd.DataFrame:
+    """Rows for an equity fund: the three demo stocks plus two names that are
+    not in the security master, one of them identified by ISIN alone."""
+    names = {"ACME": "Acme Holdings", "BDRK": "Bedrock Industrial", "CRST": "Crestpoint Healthcare"}
+    sectors = {row[0]: row[3] for row in DEMO_PORTFOLIOS["Demo Brokerage"] if row[2] == "Stock"}
+    rows = [
+        dict(holding_ticker=t, holding_name=names[t], isin=DEMO_ISINS[t], country="US",
+             weight=w, asset_category="EC", asset_type="Stock", sector=sectors[t])
+        for t, w in weights.items()
+    ]
+    rows.append(dict(holding_ticker="ZENO", holding_name="Zenith Outsider Corp", isin=None,
+                     country="US", weight=0.20, asset_category="EC", asset_type="Stock",
+                     sector="Technology"))
+    rows.append(dict(holding_ticker=None, holding_name="Nimbus Overseas Ltd", isin=_OUTSIDE_ISIN,
+                     country="GB", weight=0.15, asset_category="EC", asset_type="Stock",
+                     sector="Technology"))
+    return pd.DataFrame(rows)
+
+
+def _bond_holdings(coupons: list[float], maturities: list[str]) -> pd.DataFrame:
+    n = len(coupons)
+    return pd.DataFrame([
+        dict(holding_ticker=None, holding_name=f"Demo Bond {i + 1}", country="US",
+             weight=1.0 / n, asset_category="DBT", maturity_date=maturities[i],
+             coupon=coupons[i], sector="Government", asset_type="Bond")
+        for i in range(n)
+    ])
+
+
 def is_seeded(db: Database) -> bool:
     """True if the demo dir already has portfolios in it."""
     return len(db.list_portfolios()) > 0
 
 
 def reset(data_dir: str = DEMO_DATA_DIR) -> None:
-    """Delete the demo data directory and start fresh on the next call."""
-    if os.path.isdir(data_dir):
-        shutil.rmtree(data_dir)
+    """Empty the demo data directory, except ``KEPT_ON_RESET``, so the next
+    ``seed()`` starts fresh. A missing directory is left missing.
+
+    A demo folder that is a symbolic link is refused: emptying it would empty
+    whatever it points to, which could be the live dataset. Links *inside* the
+    folder are removed, never followed.
+
+    Raises:
+        ValueError: ``data_dir`` is a symbolic link.
+    """
+    if os.path.islink(os.path.normpath(data_dir)):
+        raise ValueError(
+            f"{data_dir} is a symbolic link; refusing to reset it, since that would "
+            "empty the folder it points to."
+        )
+    if not os.path.isdir(data_dir):
+        return
+    for entry in os.listdir(data_dir):
+        if entry in KEPT_ON_RESET:
+            continue
+        path = os.path.join(data_dir, entry)
+        if os.path.isdir(path) and not os.path.islink(path):
+            shutil.rmtree(path)
+        else:
+            os.remove(path)
 
 
 def seed(data_dir: str = DEMO_DATA_DIR, with_prices: bool = True) -> Database:
@@ -57,9 +131,16 @@ def seed(data_dir: str = DEMO_DATA_DIR, with_prices: bool = True) -> Database:
 
     Idempotent: if the directory already has portfolios, returns the existing
     Database without overwriting. Call `reset()` first to force a re-seed.
+
+    With prices, the daily metrics are calculated too, so every screen that
+    reads stored metrics (performance, attribution) works straight away.
     """
     db = Database(data_dir)
     if is_seeded(db):
+        # A seed whose metrics step failed left portfolios but no metrics;
+        # finish it, so the screens that read stored metrics work.
+        if with_prices and db.get_daily_portfolio_metrics().empty:
+            AttributionEngine(db).refresh_all()
         return db
 
     # ── Assets ────────────────────────────────────────────────────────────────
@@ -73,6 +154,7 @@ def seed(data_dir: str = DEMO_DATA_DIR, with_prices: bool = True) -> Database:
                 sector=sector,
                 income_rate=float(income),
                 payment_frequency=int(freq),
+                isin=DEMO_ISINS.get(ticker),
             ))
 
     # ── Portfolios + positions ────────────────────────────────────────────────
@@ -84,6 +166,7 @@ def seed(data_dir: str = DEMO_DATA_DIR, with_prices: bool = True) -> Database:
                 asset_type=AssetType(atype),
                 currency="USD", sector=sector,
                 income_rate=float(income), payment_frequency=int(freq),
+                isin=DEMO_ISINS.get(ticker),
             )
             positions.append(Position(asset=asset, quantity=qty, cost_basis=cb))
         db.save_portfolio(Portfolio(name=pname, positions=positions))
@@ -138,5 +221,21 @@ def seed(data_dir: str = DEMO_DATA_DIR, with_prices: bool = True) -> Database:
         },
         sector_weightings={},
     )
+
+    # ── Holdings snapshots, so look-through works on the demo funds ───────────
+    holdings_date = (date.today() - timedelta(days=60)).isoformat()
+    db.save_fund_holdings(
+        "DMND", holdings_date, _equity_holdings({"ACME": 0.35, "BDRK": 0.20, "CRST": 0.10}))
+    db.save_fund_holdings(
+        "FRTS", holdings_date, _equity_holdings({"ACME": 0.25, "BDRK": 0.25, "CRST": 0.15}))
+    db.save_fund_holdings(
+        "EMRD", holdings_date,
+        _bond_holdings([3.5, 4.0, 4.5, 5.0], ["2029-06-15", "2031-03-01", "2034-09-30", "2036-12-15"]))
+    db.save_fund_holdings(
+        "GRNT", holdings_date,
+        _bond_holdings([2.75, 3.25, 4.75], ["2028-05-15", "2030-11-15", "2033-08-01"]))
+
+    if with_prices:
+        AttributionEngine(db).refresh_all()
 
     return db
