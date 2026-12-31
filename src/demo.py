@@ -10,6 +10,7 @@ import numpy as np
 import pandas as pd
 
 from src.attribution import AttributionEngine
+from src.data.underlyings import set_manual_symbol, sync_underlyings
 from src.database import Database
 from src.identifiers import isin_check_digit
 from src.models import Asset, AssetType, Portfolio, Position
@@ -47,6 +48,29 @@ DEMO_PORTFOLIOS: dict[str, List[_AssetRow]] = {
         ("CD_5Y",    "5-Year CD",          "CD",    None,               30000,   1.00, 4.50, 12),
     ],
 }
+
+
+def _price_demo_underlyings(db: Database, dates: pd.DatetimeIndex) -> None:
+    """Sync the underlyings table, then give ZENO a manual symbol and synthetic closes.
+
+    ACME/BDRK/CRST resolve as direct (demo stocks with prices); the ISIN-only
+    Nimbus row stays pending so the demo shows an unpriced name. No network.
+    """
+    sync_underlyings(db)
+    set_manual_symbol(db, "TICKER:ZENO", "ZENO")
+    rng = np.random.default_rng(seed=20260512)  # separate from the price generator's sequence
+    path = np.cumprod(1 + rng.normal(0.00040, 0.014, len(dates)))
+    closes = path * (60.0 / path[-1])
+    db.upsert_underlying_prices(pd.DataFrame({"symbol": "ZENO", "date": dates, "close": closes}))
+    stats = db.underlying_price_stats(["ZENO"]).iloc[0]
+    u = db.get_underlyings().astype(object)
+    i = u.index[u["key"] == "TICKER:ZENO"][0]
+    last = pd.Timestamp(stats["last"]).date().isoformat()
+    for col, v in {"price_status": "ok", "first_price_date": pd.Timestamp(stats["first"]).date().isoformat(),
+                   "last_price_date": last, "price_count": int(stats["count"]),
+                   "prices_tried_at": last}.items():
+        u.at[i, col] = v
+    db.save_underlyings(u)
 
 
 def _demo_isin(body9: str) -> str:
@@ -236,6 +260,7 @@ def seed(data_dir: str = DEMO_DATA_DIR, with_prices: bool = True) -> Database:
         _bond_holdings([2.75, 3.25, 4.75], ["2028-05-15", "2030-11-15", "2033-08-01"]))
 
     if with_prices:
+        _price_demo_underlyings(db, dates)
         AttributionEngine(db).refresh_all()
 
     return db
