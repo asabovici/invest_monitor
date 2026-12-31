@@ -240,7 +240,7 @@ function FundPanel(
             <div className="field">
               <label htmlFor="fh-search">Search</label>
               <input id="fh-search" type="search" value={q} autoComplete="off"
-                     placeholder="Ticker or name"
+                     placeholder="Ticker, ISIN or name"
                      onChange={(e) => { setQ(e.target.value); setOffset(0) }} />
             </div>
           </div>
@@ -267,7 +267,7 @@ function FundPanel(
                         <td>{r.isin ?? '—'}</td>
                         <td>{r.country ?? '—'}</td>
                         <td>{r.asset_category ?? '—'}</td>
-                        <td className="r num">{(r.weight * 100).toFixed(3)}%</td>
+                        <td className="r num">{Number.isFinite(r.weight) ? `${(r.weight * 100).toFixed(3)}%` : '—'}</td>
                         <td className="r num">{r.value_usd !== null ? usd(r.value_usd) : '—'}</td>
                         <td>{debtDetail(r)}</td>
                       </tr>
@@ -291,7 +291,11 @@ function FundPanel(
         </>
       )}
 
-      <UploadCard fund={fund} dataDir={dataDir} onUploaded={() => { setSelKey(null); setOffset(0); setNonce((n) => n + 1); void onChanged() }} />
+      {fund.asset_type === '' ? (
+        <p className="sub" style={{ paddingTop: 16 }}>Add it to the Security master to refresh or upload.</p>
+      ) : (
+        <UploadCard fund={fund} dataDir={dataDir} onUploaded={() => { setSelKey(null); setOffset(0); setNonce((n) => n + 1); void onChanged() }} />
+      )}
     </section>
   )
 }
@@ -382,7 +386,7 @@ export function FundHoldings({ dataDir }: { dataDir: string }) {
 
         {data.funds.length === 0 ? (
           <p className="sub" style={{ paddingTop: 12 }}>
-            No ETFs or funds in the security master. Add one there first.
+            No held funds yet. Add an ETF or fund to a portfolio first.
           </p>
         ) : (
           <div className="tablescroll">
@@ -409,10 +413,14 @@ export function FundHoldings({ dataDir }: { dataDir: string }) {
                     </td>
                     <td className="sub" style={{ whiteSpace: 'normal' }}>{f.last_message ?? '—'}</td>
                     <td onClick={(e) => e.stopPropagation()}>
-                      <button type="button" className="seg" aria-pressed="false" disabled={!canRefresh}
-                              onClick={() => run([f.ticker])}>
-                        {refreshing === f.ticker ? 'Refreshing…' : 'Refresh'}
-                      </button>
+                      {f.asset_type === '' ? (
+                        <span className="sub">Add it to the Security master to refresh or upload</span>
+                      ) : (
+                        <button type="button" className="seg" aria-pressed="false" disabled={!canRefresh}
+                                onClick={() => run([f.ticker])}>
+                          {refreshing === f.ticker ? 'Refreshing…' : 'Refresh'}
+                        </button>
+                      )}
                     </td>
                   </tr>
                 ))}
@@ -425,7 +433,7 @@ export function FundHoldings({ dataDir }: { dataDir: string }) {
           <ul className="note" style={{ paddingTop: 12 }}>
             {data.ambiguous.map((a) => (
               <li key={a.ticker}>
-                {a.ticker}: two ISINs in fund holdings ({a.isins.join(', ')}), set it on the Security master
+                {a.ticker}: {a.isins.length} ISINs in fund holdings ({a.isins.join(', ')}), set it on the Security master
               </li>
             ))}
           </ul>

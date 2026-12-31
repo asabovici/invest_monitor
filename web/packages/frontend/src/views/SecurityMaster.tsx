@@ -50,8 +50,10 @@ function changes(a: AssetRow, d: Draft): UpdateAssetBody {
   // A cleared field goes as "", which the API reads as "unset".
   if (d.cusip.trim() !== (a.cusip ?? '')) out.cusip = d.cusip.trim()
   if (d.isin.trim() !== (a.isin ?? '')) out.isin = d.isin.trim()
-  if (EDGAR_TYPES.has(d.asset_type) && d.edgar_id.trim() !== (a.edgar_id ?? '')) {
-    out.edgar_id = d.edgar_id.trim()
+  if (EDGAR_TYPES.has(d.asset_type)) {
+    if (d.edgar_id.trim() !== (a.edgar_id ?? '')) out.edgar_id = d.edgar_id.trim()
+  } else if (a.edgar_id) {
+    out.edgar_id = '' // a type that carries no EDGAR id must not keep a stored one
   }
   return out
 }
@@ -126,9 +128,10 @@ export function SecurityMaster({ dataDir }: { dataDir: string }) {
     if (d.income_rate.trim() === '' || !(rateNum >= 0 && rateNum <= 10000)) {
       return fail('Income rate must be between 0 and 10,000.')
     }
-    const problem = idProblem(d.cusip.trim(), d.isin.trim())
-    if (problem) return fail(problem)
     const body = changes(a, d)
+    // Only identifiers that changed are checked, so a stored value never blocks an unrelated edit.
+    const problem = idProblem(body.cusip ?? '', body.isin ?? '')
+    if (problem) return fail(problem)
     if (Object.keys(body).length === 0) return
     setRowError(null); setBusy(a.ticker)
     updateAsset(a.ticker, body, dataDir)
@@ -141,6 +144,7 @@ export function SecurityMaster({ dataDir }: { dataDir: string }) {
     e.preventDefault()
     const t = ticker.trim().toUpperCase()
     const r = Number(rate)
+    const idError = idProblem(cusip.trim(), isin.trim())
     if (!TICKER.test(t)) {
       setFormError('Ticker may use letters, digits and ^ = . _ - only (up to 32 characters).')
     } else if (!name.trim()) {
@@ -149,8 +153,8 @@ export function SecurityMaster({ dataDir }: { dataDir: string }) {
       setFormError('A currency is required.')
     } else if (rate.trim() === '' || !(r >= 0 && r <= 10000)) {
       setFormError('Income rate must be between 0 and 10,000.')
-    } else if (idProblem(cusip.trim(), isin.trim())) {
-      setFormError(idProblem(cusip.trim(), isin.trim()))
+    } else if (idError) {
+      setFormError(idError)
     } else {
       setFormError(null); setAdding(true)
       createAsset({
