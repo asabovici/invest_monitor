@@ -300,3 +300,16 @@ def test_record_holdings_refresh_upserts(db):
     assert len(r) == 2
     assert r.loc["VTI", "status"] == "ok" and r.loc["VTI", "filing_id"] == "f9"
     assert r.loc["SPY", "status"] == "not_found"
+
+
+def test_fund_holdings_and_refresh_writes_leave_no_temp_files(tmp_path):
+    import os
+    db = Database(data_dir=str(tmp_path))
+    h = pd.DataFrame([{"holding_ticker": "AAPL", "holding_name": "Apple", "weight": 1.0, "sector": "", "asset_type": "EC"}])
+    db.save_fund_holdings("VTI", "2026-09-30", h, source="edgar", filing_id="f")
+    db.record_holdings_refresh("VTI", "ok")
+    db.delete_fund_holdings("VTI", "2026-09-30", "edgar")
+    db.record_holdings_refresh("VTI", "unchanged")
+    assert db.get_fund_holdings("VTI", sources=("edgar",)).empty
+    assert db.get_holdings_refresh().iloc[0]["status"] == "unchanged"
+    assert not [f for f in os.listdir(tmp_path) if f.startswith(".tmp-")]

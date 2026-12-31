@@ -1,4 +1,5 @@
 import os
+import tempfile
 import pandas as pd
 import duckdb
 from typing import List, Optional
@@ -28,6 +29,19 @@ PRODUCTION_RUNS_FILE          = "production_runs.parquet"
 GROUPS_FILE                   = "groups.parquet"
 PORTFOLIO_GROUPS_FILE         = "portfolio_groups.parquet"
 PRICES_DIR = "prices"
+
+
+def _write_parquet_atomic(df: pd.DataFrame, path: str) -> None:
+    """Write ``df`` to a temp file beside ``path`` and ``os.replace`` it in, so readers never see a partial file."""
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path) or ".", prefix=".tmp-", suffix=".parquet")
+    os.close(fd)
+    try:
+        df.to_parquet(tmp, index=False)
+        os.replace(tmp, path)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+        raise
 
 
 class Database:
@@ -629,7 +643,7 @@ class Database:
         out = pd.concat([df.astype(object), new_rows.astype(object)], ignore_index=True)
         for c in _FUND_HOLDINGS_FLOAT_COLUMNS:
             out[c] = out[c].astype(float)
-        out.to_parquet(self._fund_holdings_path(), index=False)
+        _write_parquet_atomic(out, self._fund_holdings_path())
 
     def get_fund_holdings(
         self, fund_ticker: str, as_of_date: Optional[str] = None, sources: tuple = ("csv",)
@@ -656,7 +670,7 @@ class Database:
         """Remove a specific holdings snapshot."""
         df = pd.read_parquet(self._fund_holdings_path())
         same = (df["fund_ticker"] == fund_ticker) & (df["as_of_date"] == as_of_date) & (df["source"] == source)
-        df[~same].to_parquet(self._fund_holdings_path(), index=False)
+        _write_parquet_atomic(df[~same], self._fund_holdings_path())
 
     def list_funds_with_holdings(self, sources: tuple = ("csv",)) -> List[str]:
         """Return all fund tickers that have at least one holdings snapshot."""
@@ -686,8 +700,9 @@ class Database:
             "message": message,
             "filing_id": filing_id,
         }])
-        pd.concat([df.astype(object), row.astype(object)], ignore_index=True).to_parquet(
-            self._fund_holdings_refresh_path(), index=False
+        _write_parquet_atomic(
+            pd.concat([df.astype(object), row.astype(object)], ignore_index=True),
+            self._fund_holdings_refresh_path(),
         )
 
     def get_holdings_refresh(self) -> pd.DataFrame:

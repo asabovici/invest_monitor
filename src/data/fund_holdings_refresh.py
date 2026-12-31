@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
-from typing import Any
+import fcntl
+import os
+from contextlib import contextmanager
+from typing import Any, Iterator
 
 import pandas as pd
 
@@ -58,8 +61,28 @@ def _fetch_and_store(db: Database, client: Any, ticker: str, edgar_id: str | Non
     return "ok", snap, ""
 
 
+@contextmanager
+def _refresh_lock(db: Database) -> Iterator[None]:
+    """Exclusive, non-blocking, cross-process lock: one refresh per dataset at a time."""
+    os.makedirs(db.data_dir, exist_ok=True)
+    fd = os.open(os.path.join(db.data_dir, ".fund_holdings_refresh.lock"), os.O_CREAT | os.O_RDWR)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise ValueError("A fund holdings refresh is already running; try again when it finishes.") from None
+        yield
+    finally:
+        os.close(fd)  # closing releases the flock
+
+
 def refresh_fund_holdings(db: Database, client: Any, tickers: list[str] | None = None) -> dict:
     """Fetch and store the latest N-PORT snapshot for each fund, then backfill ISINs."""
+    with _refresh_lock(db):
+        return _refresh_fund_holdings(db, client, tickers)
+
+
+def _refresh_fund_holdings(db: Database, client: Any, tickers: list[str] | None) -> dict:
     funds = held_funds(db) if tickers is None else list(tickers)
     assets = db.get_all_assets().drop_duplicates("ticker").set_index("ticker")
 

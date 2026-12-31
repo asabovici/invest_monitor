@@ -161,3 +161,24 @@ def test_save_failure_is_recorded_and_others_continue(tmp_path, monkeypatch):
     status = db.get_holdings_refresh().set_index("fund_ticker")["status"].to_dict()
     assert status == {"AAA": "error", "BBB": "ok"}
     assert res["backfill"]["filled"] == ["AAPL"]
+
+
+def _hold_lock(tmp_path):
+    import fcntl, os
+    fd = os.open(os.path.join(str(tmp_path), ".fund_holdings_refresh.lock"), os.O_CREAT | os.O_RDWR)
+    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    return fd
+
+
+def test_refresh_refused_while_lock_held(tmp_path):
+    import os
+    db = _db(tmp_path, [_asset("VTI")], {"VTI"})
+    fd = _hold_lock(tmp_path)
+    try:
+        client = FakeClient({"VTI": _snap("f1", [{"holding_ticker": "AAPL"}])})
+        with pytest.raises(ValueError, match="already running"):
+            refresh_fund_holdings(db, client)
+        assert client.calls == [] and db.get_holdings_refresh().empty
+    finally:
+        os.close(fd)
+    assert refresh_fund_holdings(db, client)["refreshed"] == ["VTI"]  # released afterwards

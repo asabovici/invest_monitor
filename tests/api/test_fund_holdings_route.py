@@ -94,3 +94,16 @@ def test_refresh_is_rate_limited():
 def test_refresh_caps_ticker_list(client, headers):
     r = client.post("/fund-holdings/refresh", json={"tickers": [f"T{i}" for i in range(101)]}, headers=headers)
     assert r.status_code == 422
+
+
+def test_refresh_while_another_runs_is_400(client, headers, monkeypatch):
+    import fcntl, os
+    monkeypatch.setenv("EDGAR_IDENTITY", "Test Client test@example.com")
+    monkeypatch.setattr("src.services.fund_holdings.EdgarClient", FakeClient)
+    fd = os.open(os.path.join(headers["X-Data-Dir"], ".fund_holdings_refresh.lock"), os.O_CREAT | os.O_RDWR)
+    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    try:
+        r = client.post("/fund-holdings/refresh", json={}, headers=headers)
+    finally:
+        os.close(fd)
+    assert r.status_code == 400 and "already running" in r.text
