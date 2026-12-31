@@ -363,3 +363,30 @@ def test_save_underlyings_leaves_no_tmp_files(tmp_path):
     got = d.get_underlyings()
     assert list(got.columns)[0] == "key" and "extra" not in got.columns and got["price_count"].iloc[0] == 0
     assert not [f for f in os.listdir(tmp_path) if f.startswith(".tmp-")]
+
+
+def test_init_reads_only_the_schema_of_complete_files(tmp_path, monkeypatch):
+    """M3: reopening a store with every column present never reads a whole table (underlying prices grow large)."""
+    from src.database import database as dbmod
+
+    d = dbmod.Database(str(tmp_path))
+    d.upsert_underlying_prices(pd.DataFrame({"symbol": ["A"], "date": [pd.Timestamp("2026-01-02")], "close": [1.0]}))
+    read = []
+    real = pd.read_parquet
+    monkeypatch.setattr(dbmod.pd, "read_parquet", lambda p, *a, **k: read.append(p) or real(p, *a, **k))
+    dbmod.Database(str(tmp_path))
+    assert read == []
+
+
+def test_init_backfills_missing_column_atomically(tmp_path, monkeypatch):
+    from src.database import database as dbmod
+
+    dbmod.Database(str(tmp_path))
+    path = tmp_path / "underlyings.parquet"
+    pd.DataFrame({"key": ["k"]}).to_parquet(path, index=False)
+    writes = []
+    real = dbmod._write_parquet_atomic
+    monkeypatch.setattr(dbmod, "_write_parquet_atomic", lambda df, p: writes.append(p) or real(df, p))
+    d = dbmod.Database(str(tmp_path))
+    assert str(path) in writes and list(d.get_underlyings()["key"]) == ["k"]
+    assert "price_status" in pd.read_parquet(path).columns

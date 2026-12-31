@@ -277,3 +277,134 @@ def test_sync_accepts_equity_asset_type_without_category(tmp_path):
     db.save_fund_holdings("VTI", "2026-09-30", df, source="csv")
     sync_underlyings(db)
     assert list(db.get_underlyings()["key"]) == ["TICKER:AAPL"]
+
+
+def test_openfigi_direct_row_does_not_flip(tmp_path):
+    """F1: a non-US ISIN mapped by OpenFIGI to a held ticker (asset without ISIN) stays direct across syncs."""
+    d = Database(str(tmp_path))
+    d.add_asset(Asset(ticker="BABA", name="Ali", asset_type=AssetType.STOCK))
+    d.save_prices("BABA", pd.DataFrame({"Close": range(1, 41)}, index=pd.date_range("2026-01-01", periods=40)))
+    d.save_fund_holdings("F1", "2026-06-30", _h([
+        {"isin": "KYG017191142", "holding_ticker": "9988", "country": "CN", "currency": "HKD"},
+    ]), source="edgar")
+    sync_underlyings(d)
+    df = d.get_underlyings()
+    df.loc[0, ["symbol", "symbol_source", "currency", "exch_code"]] = ["BABA", "openfigi", "USD", "US"]
+    d.save_underlyings(df)
+    for _ in range(2):
+        assert sync_underlyings(d)["direct"] == 1
+        r = _row(d, "KYG017191142")
+        assert (r["symbol"], r["symbol_source"], r["price_status"], r["price_count"]) == ("BABA", "direct", "direct", 40)
+        fig = FakeFigi()
+        assert map_symbols(d, fig, NOW)["remaining"] == 0 and fig.calls == []
+
+
+def test_direct_row_rematches_by_isin_after_symbol_change(db):
+    db.add_asset(Asset(ticker="BABA", name="Ali", asset_type=AssetType.STOCK, isin="US01609W1027"))
+    db.save_fund_holdings("F3", "2026-06-30", _h([{"isin": "US01609W1027", "holding_ticker": "BABA"}]), source="edgar")
+    sync_underlyings(db)
+    assert _row(db, "US01609W1027")["symbol_source"] == "direct"
+    # the ISIN still matches, so the row stays direct with the asset's ticker
+    df = db.get_underlyings()
+    df.loc[df["key"] == "US01609W1027", "symbol"] = "OLD"
+    db.save_underlyings(df)
+    sync_underlyings(db)
+    assert _row(db, "US01609W1027")["symbol"] == "BABA"
+
+
+def test_manual_symbol_equal_to_held_ticker_reads_live_file(db):
+    """F2: priced_keys/coverage read the live prices/<T> file for a manual symbol that is a held ticker."""
+    from src.data.underlyings import priced_keys
+    db.add_asset(Asset(ticker="TM", name="Toyota ADR", asset_type=AssetType.STOCK))
+    db.save_prices("TM", pd.DataFrame({"Close": range(1, 41)}, index=pd.date_range("2026-01-01", periods=40)))
+    db.add_asset(Asset(ticker="USDX", name="cash", asset_type=AssetType.CASH))
+    db.save_prices("USDX", pd.DataFrame({"Close": [1.0] * 40}, index=pd.date_range("2026-01-01", periods=40)))
+    sync_underlyings(db)
+    set_manual_symbol(db, "JP3633400001", "TM")
+    set_manual_symbol(db, "TICKER:ZZZ", "USDX")  # a cash ticker is never read as a price file
+    assert _row(db, "JP3633400001")["price_count"] == 0
+    assert priced_keys(db) == {"JP3633400001"}
+    assert coverage(db)["priced"] == 1
+
+
+def _fund(d, ticker, qty, cost, close=None):
+    from src.models import Portfolio, Position
+    a = Asset(ticker=ticker, name=ticker, asset_type=AssetType.ETF)
+    d.add_asset(a)
+    if close is not None:
+        d.save_prices(ticker, pd.DataFrame({"Close": [close / 2, close]}, index=pd.date_range("2026-06-01", periods=2)))
+    return Position(asset=a, quantity=qty, cost_basis=cost)
+
+
+def test_key_exposure(tmp_path):
+    from src.data.underlyings import key_exposure
+    from src.models import Portfolio
+    d = Database(str(tmp_path))
+    # F1: 10 × last close 50 = 500. Its in-use snapshot is the CSV one (newest date, CSV before EDGAR on a tie).
+    d.save_fund_holdings("F1", "2026-03-31", _h([{"isin": "US000000000A", "weight": 1.0}]), source="edgar")
+    d.save_fund_holdings("F1", "2026-06-30", _h([{"isin": "US000000000B", "weight": 0.9}]), source="edgar")
+    d.save_fund_holdings("F1", "2026-06-30", _h([
+        {"isin": "US000000000A", "weight": 0.6}, {"isin": "US000000000B", "weight": 0.3},
+        {"isin": "US000000000C", "weight": -0.1},
+    ]), source="csv")
+    # F2: no price file, 5 × cost 20 = 100
+    d.save_fund_holdings("F2", "2026-06-30", _h([{"isin": "US000000000A", "weight": 2.0}]), source="edgar")
+    # F3 has a snapshot but is not held
+    d.save_fund_holdings("F3", "2026-06-30", _h([{"isin": "US000000000D", "weight": 1.0}]), source="edgar")
+    d.save_portfolio(Portfolio(name="P", positions=[_fund(d, "F1", 10, 1.0, close=50.0), _fund(d, "F2", 5, 20.0)]))
+    exp = key_exposure(d)
+    assert exp["US000000000A"] == pytest.approx(500 * 0.6 / 0.9 + 100)
+    assert exp["US000000000B"] == pytest.approx(500 * 0.3 / 0.9)
+    assert "US000000000C" not in exp and "US000000000D" not in exp
+
+
+def test_key_exposure_without_fund_values_uses_weights(tmp_path):
+    from src.data.underlyings import key_exposure
+    d = Database(str(tmp_path))
+    d.save_fund_holdings("F1", "2026-06-30", _h([{"isin": "US000000000A", "weight": 0.75},
+                                                 {"isin": "US000000000B", "weight": 0.25}]), source="edgar")
+    d.save_fund_holdings("F2", "2026-06-30", _h([{"isin": "US000000000A", "weight": 0.5}]), source="edgar")
+    assert key_exposure(d) == pytest.approx({"US000000000A": 1.75, "US000000000B": 0.25})
+
+
+def test_map_symbols_orders_by_exposure(tmp_path):
+    d = Database(str(tmp_path))
+    d.save_fund_holdings("F1", "2026-06-30", _h([
+        {"isin": "JP0000000002", "holding_ticker": "9999", "country": "JP", "weight": 0.1},
+        {"isin": "KYG875721634", "holding_ticker": "700", "country": "KY", "currency": "HKD", "weight": 0.2},
+        {"isin": "JP3633400001", "holding_ticker": "7203", "country": "JP", "currency": "JPY", "weight": 0.5},
+    ]), source="edgar")
+    sync_underlyings(d)
+    fig = FakeFigi(batch_size=1)
+    map_symbols(d, fig, NOW)
+    assert [c[0]["idValue"] for c in fig.calls] == ["JP3633400001", "KYG875721634", "JP0000000002"]
+
+
+def test_update_gives_mapping_half_the_budget_when_prices_wait(mdb, monkeypatch):
+    import time as _time
+    import src.data.underlyings as und
+    seen = {}
+
+    def fake_map(db, client, now, deadline=None):
+        seen["map"] = deadline
+        return {"mapped": 0, "unmapped": 0, "remaining": 0, "rate_limited": False, "error": None}
+
+    def fake_prices(db, source, today, deadline=None, sleep=None):
+        seen["prices"] = deadline
+        return {}
+
+    monkeypatch.setattr(und, "map_symbols", fake_map)
+    monkeypatch.setattr("src.data.underlying_prices.collect_underlying_prices", fake_prices)
+    df = mdb.get_underlyings()
+    df.loc[df["key"] == "JP3633400001", ["symbol", "symbol_source", "price_status"]] = ["7203.T", "manual", "pending"]
+    mdb.save_underlyings(df)
+    t0 = _time.monotonic()
+    und.update_underlyings(mdb, None, None, minutes=10)
+    assert seen["prices"] - seen["map"] == pytest.approx(300, abs=1)
+    assert seen["prices"] == pytest.approx(t0 + 600, abs=1)
+    # nothing waiting for prices: mapping may use the whole budget
+    df.loc[df["key"] == "JP3633400001", "prices_tried_at"] = _time.strftime("%Y-%m-%d")
+    mdb.save_underlyings(df)
+    seen.clear()
+    und.update_underlyings(mdb, None, None, minutes=10)
+    assert seen["prices"] == pytest.approx(seen["map"], abs=0.01)

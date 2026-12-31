@@ -2,6 +2,7 @@ import os
 import tempfile
 import pandas as pd
 import pyarrow as pa
+import pyarrow.parquet as pq
 import duckdb
 from typing import List, Optional
 from src.models import Asset, AssetType, Constituent, Position, Portfolio
@@ -111,15 +112,18 @@ class Database:
         }
         for path, columns in defaults.items():
             if not os.path.exists(path):
-                pd.DataFrame(columns=columns).to_parquet(path, index=False)
-            else:
-                # Backfill any newly-added columns on existing parquet files.
-                df = pd.read_parquet(path)
-                missing_cols = [c for c in columns if c not in df.columns]
-                if missing_cols:
-                    for c in missing_cols:
-                        df[c] = self._MIGRATION_DEFAULTS.get(c, None)
-                    df.to_parquet(path, index=False)
+                _write_parquet_atomic(pd.DataFrame(columns=columns), path)
+                continue
+            # Backfill any newly-added columns on existing parquet files; the schema alone says
+            # whether any is missing, so a large file is read whole only when it needs a backfill.
+            present = set(pq.read_schema(path).names)
+            if all(c in present for c in columns):
+                continue
+            df = pd.read_parquet(path)
+            for c in columns:
+                if c not in df.columns:
+                    df[c] = self._MIGRATION_DEFAULTS.get(c, None)
+            _write_parquet_atomic(df, path)
 
     # ── Paths ──────────────────────────────────────────────────────────────────
 
@@ -816,6 +820,17 @@ class Database:
         out = out.drop_duplicates(["symbol", "date"], keep="last")
         out = out.sort_values(["symbol", "date"]).reset_index(drop=True)
         _write_parquet_atomic(out, self._underlying_prices_path())
+
+    def rescale_underlying_prices(self, symbol: str, before_date, factor: float) -> int:
+        """Multiply ``symbol``'s stored closes dated before ``before_date`` by ``factor``; returns rows changed."""
+        df = pd.read_parquet(self._underlying_prices_path())
+        df["date"] = pd.to_datetime(df["date"])
+        mask = (df["symbol"] == symbol) & (df["date"] < pd.Timestamp(before_date))
+        n = int(mask.sum())
+        if n:
+            df.loc[mask, "close"] = df.loc[mask, "close"].astype(float) * float(factor)
+            _write_parquet_atomic(df, self._underlying_prices_path())
+        return n
 
     def underlying_price_stats(self, symbols: Optional[List[str]] = None) -> pd.DataFrame:
         if symbols is None:

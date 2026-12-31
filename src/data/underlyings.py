@@ -25,8 +25,6 @@ LOCK_MESSAGE = "Underlying symbols or prices are already being updated; try agai
 
 _EQUITY_CATEGORIES = {"EC", "EP"}
 _IDENTITY = ("isin", "cusip", "ticker", "name", "country", "holding_currency")
-_PRICE_FIELDS = ("price_status", "first_price_date", "last_price_date", "price_count", "prices_tried_at")
-_KEEP_SOURCES = {"manual", "openfigi", "holding"}
 _SYMBOL_RE = re.compile(r"^[A-Z0-9.\-=^]{1,24}$")
 
 
@@ -146,9 +144,7 @@ def sync_underlyings(db: Database) -> dict:
         if key in existing:
             row = existing[key]
             row.update(ident)
-            if row["symbol_source"] == "direct":
-                row.update(_initial(row))  # R2: full re-init, re-matched below
-            elif row["symbol_source"] in ("none", "pending"):
+            if row["symbol_source"] in ("none", "pending"):
                 fresh = _initial(row)
                 if fresh["symbol_source"] == "holding":
                     row.update(fresh)
@@ -157,16 +153,21 @@ def sync_underlyings(db: Database) -> dict:
             existing[key] = row
             added += 1
 
-    direct = 0
-    for row in existing.values():
-        if row["symbol_source"] == "direct":
-            row.update(_initial(row))  # direct row not in any snapshot: re-evaluated below
-        if row["symbol_source"] == "manual":
-            continue
+    def match(row) -> str | None:
         isin = row.get("isin")
         tk = by_isin.get(str(isin).upper()) if isin else None
         if tk is None and row.get("symbol") in tickers:
             tk = row["symbol"]
+        return tk
+
+    direct = 0
+    for row in existing.values():
+        if row["symbol_source"] == "manual":
+            continue
+        tk = match(row)  # a direct row keeps its symbol while its ISIN or current symbol still matches (R2)
+        if tk is None and row["symbol_source"] == "direct":
+            row.update(_initial(row))  # no longer held: back to the new-key rule, then re-matched
+            tk = match(row)
         if tk is not None:
             row.update({"symbol": tk, "currency": currency_of(tk), "exch_code": None,
                         "symbol_source": "direct", "mapped_at": None,
@@ -204,13 +205,76 @@ def set_manual_symbol(db: Database, key: str, symbol: str | None) -> dict:
 
 
 def priced_keys(db: Database) -> set[str]:
-    """Keys with a symbol and at least MIN_PRICES closes (direct keys read their live price file)."""
+    """Keys with a symbol and at least MIN_PRICES closes.
+
+    A symbol that is a held, non-cash ticker (direct rows, and manual rows set to one) is priced from
+    its live prices/<T>.parquet file: those files grow daily and the price run never downloads them.
+    """
     df = db.get_underlyings()
     mapped = df["symbol"].notna() & (df["symbol"] != "")
     counts = df["price_count"].copy()
-    for i in df.index[df["symbol_source"] == "direct"]:  # direct price files grow daily: read them live
+    _, tickers = _direct_assets(db)
+    for i in df.index[mapped & df["symbol"].isin(tickers)]:
         counts[i] = _file_stats(db, df.at[i, "symbol"])["price_count"]
     return set(df.loc[mapped & (counts >= MIN_PRICES), "key"])
+
+
+def _in_use_snapshots(db: Database) -> dict[str, tuple[str, str]]:
+    """fund -> (as_of_date, source) of the snapshot in use: newest date, CSV before EDGAR on the same date."""
+    snaps = db.list_fund_holdings_snapshots()
+    out: dict[str, tuple[str, str]] = {}
+    for fund, g in snaps.groupby("fund_ticker"):
+        rows = sorted(zip(g["as_of_date"].astype(str), g["source"]), key=lambda t: t[1] != "csv")
+        out[str(fund)] = max(rows, key=lambda t: t[0])  # max keeps the first (CSV) of equal dates
+    return out
+
+
+def _fund_values(db: Database) -> dict[str, float]:
+    """Held fund -> Σ quantity × last close (prices/<fund>.parquet), falling back to quantity × cost basis."""
+    qty: dict[str, float] = {}
+    cost: dict[str, float] = {}
+    for name in db.list_portfolios():
+        for pos in db.get_portfolio(name).positions:
+            if pos.asset.asset_type.value in ("ETF", "Fund"):
+                t = pos.asset.ticker
+                qty[t] = qty.get(t, 0.0) + float(pos.quantity)
+                cost[t] = cost.get(t, 0.0) + float(pos.quantity) * float(pos.cost_basis)
+    values = {}
+    for t, q in qty.items():
+        path = db._prices_path(t)
+        last = None
+        if os.path.exists(path):
+            s = pd.read_parquet(path)["price"].dropna()
+            last = float(s.iloc[-1]) if not s.empty else None
+        values[t] = q * last if last is not None else cost[t]
+    return values
+
+
+def key_exposure(db: Database) -> dict[str, float]:
+    """Each underlying key's share of held fund value, from every held fund's in-use snapshot.
+
+    exposure(key) = Σ_f value_f × w(key, f) / Σ positive w_f. When no held fund has a known value,
+    every fund with a snapshot counts 1.0, so the result is the summed normalised weights.
+    """
+    in_use = _in_use_snapshots(db)
+    values = {f: v for f, v in _fund_values(db).items() if f in in_use and v > 0}
+    if not values:
+        values = {f: 1.0 for f in in_use}
+    out: dict[str, float] = {}
+    for fund, value in values.items():
+        as_of, source = in_use[fund]
+        df = db.get_fund_holdings(fund, as_of, sources=(source,))
+        if df.empty:
+            continue
+        df = df[pd.to_numeric(df["weight"], errors="coerce") > 0]
+        total = float(df["weight"].astype(float).sum())
+        if total <= 0:
+            continue
+        for r in df.to_dict("records"):
+            key = underlying_key(r.get("isin"), r.get("cusip"), r.get("holding_ticker"))
+            if key is not None:
+                out[key] = out.get(key, 0.0) + value * float(r["weight"]) / total
+    return out
 
 
 def coverage(db: Database, priced: set[str] | None = None) -> dict:
@@ -277,7 +341,8 @@ def map_symbols(db: Database, client, now: str, deadline: float | None = None, r
         has_id = _clean(df.at[i, "isin"]) or _clean(df.at[i, "cusip"])
         if src == "pending" or (src == "none" and has_id and _stale(_clean(df.at[i, "mapped_at"]), now, retry_days)):
             todo.append(i)
-    todo.sort(key=lambda i: df.at[i, "key"])
+    exposure = key_exposure(db)
+    todo.sort(key=lambda i: (-exposure.get(df.at[i, "key"], 0.0), df.at[i, "key"]))  # biggest exposure first
     mapped = unmapped = 0
     done = 0
     rate_limited = False
@@ -311,18 +376,23 @@ def map_symbols(db: Database, client, now: str, deadline: float | None = None, r
             "rate_limited": rate_limited, "error": error}
 
 
-def update_underlyings(db: Database, figi_client, price_source, minutes: float | None) -> dict:
+def update_underlyings(db: Database, figi_client, price_source, minutes: float | None, sleep=time.sleep) -> dict:
     """Sync, map and price every fund underlying under one lock and one shared time budget.
 
-    Prices still run after mapping stops on the deadline or a rate limit, for the symbols already known.
+    With a budget and prices waiting, mapping gets at most half of it so prices always get a turn.
+    Prices still run after mapping stops on its deadline or a rate limit, for the symbols already known.
     """
-    from src.data.underlying_prices import collect_underlying_prices  # lazy: avoids a circular import
+    from src.data.underlying_prices import collect_underlying_prices, has_price_work  # lazy: circular import
 
-    deadline = None if minutes is None else time.monotonic() + minutes * 60
+    started = time.monotonic()
+    deadline = None if minutes is None else started + minutes * 60
     with underlyings_lock(db):
         now = datetime.now(timezone.utc).isoformat()
         today = datetime.now().date().isoformat()
         sync = sync_underlyings(db)
-        mapped = map_symbols(db, figi_client, now, deadline=deadline)
-        prices = collect_underlying_prices(db, price_source, today, deadline=deadline)
+        map_deadline = deadline
+        if deadline is not None and has_price_work(db, today):
+            map_deadline = started + minutes * 30
+        mapped = map_symbols(db, figi_client, now, deadline=map_deadline)
+        prices = collect_underlying_prices(db, price_source, today, deadline=deadline, sleep=sleep)
     return {"sync": sync, "map": mapped, "prices": prices, "coverage": coverage(db)}

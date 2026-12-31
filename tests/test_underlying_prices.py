@@ -106,22 +106,22 @@ def test_incremental_same_day_and_retry(db):
 
 
 def test_rate_limit_mid_run(db):
-    src = FakeSource(rate_limit_on=2)
+    src = FakeSource(rate_limit_on=3)  # call 1 is FX, call 2 the first symbol batch
     res = collect_underlying_prices(db, src, "2026-12-30", batch_size=1, sleep=lambda s: None)
-    assert res["rate_limited"] and res["fx"] == []
+    assert res["rate_limited"] and res["fx"] == ["JPY"]
     assert res["remaining"] == 3
-    assert _st(db, "7203.T")["price_status"] == "ok"
+    assert _st(db, "AAPL")["price_status"] == "ok"  # equal priority (no exposure): key order, "a" first
     pend = db.get_underlyings()
     pend = pend[pend["price_status"] == "pending"]
     assert len(pend) == 3 and pend["prices_tried_at"].isna().all()
     res2 = collect_underlying_prices(db, FakeSource(), "2026-12-30", batch_size=1, sleep=lambda s: None)
     assert res2["remaining"] == 0 and not res2["rate_limited"]
-    assert _st(db, "AAPL")["price_status"] == "ok"
+    assert _st(db, "7203.T")["price_status"] == "ok"
 
 
 def test_other_exception_stops_with_error(db):
-    res = collect_underlying_prices(db, FakeSource(boom_on=2), "2026-12-30", batch_size=1, sleep=lambda s: None)
-    assert res["error"] == "connection reset" and not res["rate_limited"] and res["fx"] == []
+    res = collect_underlying_prices(db, FakeSource(boom_on=3), "2026-12-30", batch_size=1, sleep=lambda s: None)
+    assert res["error"] == "connection reset" and not res["rate_limited"] and res["fx"] == ["JPY"]
     pend = db.get_underlyings()
     pend = pend[pend["price_status"] == "pending"]
     assert len(pend) == 3 and pend["prices_tried_at"].isna().all()
@@ -201,3 +201,126 @@ def test_source_single_symbol_one_column(monkeypatch):
     _fake_yf(monkeypatch, {}, pd.DataFrame({"Close": [1.0, 2.0, 3.0], "Open": [1.0, 2.0, 3.0]}, index=idx))
     frame, _ = YFinancePriceSource().download(["A"], "2026-01-01")
     assert list(frame.columns) == ["A"] and len(frame) == 3
+
+
+class SeriesSource(FakeSource):
+    """Returns ``value`` for every business day from ``start`` through 2026-12-30."""
+
+    def __init__(self, values):
+        super().__init__()
+        self.values = values
+
+    def download(self, symbols, start):
+        self.calls.append((list(symbols), start))
+        idx = pd.bdate_range(start, "2026-12-30")
+        return pd.DataFrame({s: [self.values.get(s, 1.0)] * len(idx) for s in symbols}, index=idx), {}
+
+
+def _stored_spl(tmp_path, close=200.0):
+    d = Database(str(tmp_path))
+    idx = pd.bdate_range("2026-11-02", "2026-12-23")
+    d.upsert_underlying_prices(pd.DataFrame({"symbol": "SPL", "date": idx, "close": close}))
+    d.save_underlyings(pd.DataFrame([_row("s", "SPL", status="ok", prices_tried_at="2026-12-23",
+                                          last_price_date="2026-12-23", price_count=len(idx))]))
+    return d
+
+
+def _closes(d, sym):
+    return d.get_underlying_prices([sym])[sym]
+
+
+def test_refresh_after_split_rescales_history(tmp_path):
+    """F3: a 2:1 split showing up in the refresh overlap rescales older closes, so the series has no step."""
+    d = _stored_spl(tmp_path)
+    src = SeriesSource({"SPL": 100.0})
+    collect_underlying_prices(d, src, "2026-12-30", sleep=lambda s: None)
+    assert src.calls[-1] == (["SPL"], "2026-12-16")
+    s = _closes(d, "SPL")
+    assert s.min() == pytest.approx(100.0) and s.max() == pytest.approx(100.0)
+    assert s.index.min() == pd.Timestamp("2026-11-02")
+
+
+def test_refresh_within_tolerance_leaves_history(tmp_path):
+    d = _stored_spl(tmp_path)
+    collect_underlying_prices(d, SeriesSource({"SPL": 200.1}), "2026-12-30", sleep=lambda s: None)  # +0.05%
+    s = _closes(d, "SPL")
+    assert (s[s.index < "2026-12-16"] == 200.0).all()
+    assert s[s.index >= "2026-12-16"].tolist() == pytest.approx([200.1] * int((s.index >= "2026-12-16").sum()))
+
+
+def test_non_missing_error_leaves_never_stored_symbol_pending(db):
+    """T4: a per-symbol failure that is not "no data" keeps a never-stored symbol pending, not no_data."""
+    class PartialSource(FakeSource):
+        def download(self, symbols, start):
+            frame, errors = super().download(symbols, start)
+            if "AAPL" in symbols:
+                frame = frame.drop(columns=["AAPL"])
+                errors["AAPL"] = "ReadTimeout('timed out')"
+            return frame, errors
+
+    res = collect_underlying_prices(db, PartialSource(), "2026-12-30", sleep=lambda s: None)
+    a = _st(db, "AAPL")
+    assert a["price_status"] == "pending" and pd.isna(a["prices_tried_at"])
+    assert _st(db, "ERR.T")["price_status"] == "no_data" and _st(db, "DEAD.L")["price_status"] == "no_data"
+    assert res["remaining"] == 1 and res["no_data"] == 2
+
+
+def test_fx_first_for_every_mapped_currency(db):
+    df = db.get_underlyings()
+    df.loc[df["symbol"] == "DEAD.L", "currency"] = "GBP"
+    db.save_underlyings(df)
+    src = FakeSource()
+    collect_underlying_prices(db, src, "2026-12-30", sleep=lambda s: None)
+    # FX comes before any symbol batch, for every row with a symbol (DEAD.L has no prices yet)
+    assert src.calls[0][0] == ["GBPUSD=X", "JPYUSD=X"]
+    assert all("=X" not in s for c, _ in src.calls[1:] for s in c)
+
+
+def test_fx_group_deadline_stops_before_symbols(db, monkeypatch):
+    import src.data.underlying_prices as up
+    db.upsert_underlying_prices(pd.DataFrame({"symbol": "JPYUSD=X", "date": pd.bdate_range("2026-12-01", "2026-12-20"),
+                                              "close": 0.0065}))
+    df = db.get_underlyings()
+    df.loc[df["symbol"] == "DEAD.L", "currency"] = "GBP"
+    db.save_underlyings(df)
+    clock = {"t": 0.0}
+    monkeypatch.setattr(up.time, "monotonic", lambda: clock["t"])
+
+    class SlowSource(FakeSource):
+        def download(self, symbols, start):
+            clock["t"] = 100.0
+            return super().download(symbols, start)
+
+    src = SlowSource()
+    res = collect_underlying_prices(db, src, "2026-12-30", deadline=50.0, sleep=lambda s: None)
+    assert len(src.calls) == 1 and src.calls[0][0] == ["GBPUSD=X"]  # never stored: oldest start first
+    assert res["remaining"] == 4 and res["fx"] == ["GBP", "JPY"] and res["downloaded"] == 0
+
+
+def test_symbols_in_priority_order_and_batch_start(db, monkeypatch):
+    """F4: exposure × staleness (capped at 30 days, 30 when never stored), tie-break by key."""
+    import src.data.underlying_prices as up
+    db.upsert_underlying_prices(pd.DataFrame({"symbol": "AAPL", "date": pd.bdate_range("2026-12-01", "2026-12-29"),
+                                              "close": 5.0}))
+    df = db.get_underlyings()
+    df.loc[df["key"] == "a", ["last_price_date", "price_status", "prices_tried_at"]] = ["2026-12-29", "ok", "2026-12-29"]
+    db.save_underlyings(df)
+    monkeypatch.setattr(up, "key_exposure", lambda d: {"a": 10.0, "b": 1.0, "d": 2.0})
+    src = FakeSource()
+    collect_underlying_prices(db, src, "2026-12-30", batch_size=1, sleep=lambda s: None)
+    syms = [c[0][0] for c in src.calls if "=X" not in c[0][0]]
+    assert syms == ["ERR.T", "7203.T", "AAPL", "DEAD.L"]  # 60, 30, 10 (1 day stale), 0
+
+    src = FakeSource()
+    db.save_underlyings(df)  # reset; batch 2 holds AAPL (stored: start 2026-12-22) and DEAD.L (never stored)
+    collect_underlying_prices(db, src, "2026-12-30", batch_size=2, sleep=lambda s: None)
+    first = [c for c in src.calls if "=X" not in c[0][0]][0]
+    assert first == (["ERR.T", "7203.T"], "2026-11-01")
+    second = [c for c in src.calls if "=X" not in c[0][0]][1]
+    assert second == (["AAPL", "DEAD.L"], "2026-11-01")  # batch start: the earliest member start
+
+
+def test_pause_only_between_batches(db):
+    pauses = []
+    collect_underlying_prices(db, FakeSource(), "2026-12-30", batch_size=2, pause=45.0, sleep=pauses.append)
+    assert pauses == [45.0]

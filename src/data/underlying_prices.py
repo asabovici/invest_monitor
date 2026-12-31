@@ -9,14 +9,18 @@ import os
 import time
 from datetime import date, datetime, timedelta
 
+import numpy as np
 import pandas as pd
 
 from src.data.openfigi import RateLimited
 from src.data.symbols import fx_symbol
+from src.data.underlyings import key_exposure
 from src.database.database import Database
 
 _NO_DATA_RETRY_DAYS = 7
 _OVERLAP_DAYS = 7
+_MAX_STALE_DAYS = 30
+_SPLICE_TOLERANCE = 0.001  # a refresh off the stored closes by more than 0.1% means Yahoo re-adjusted history
 _RATE_MARKERS = ("Rate limit", "Too Many Requests")
 _MISSING_MARKERS = ("possibly delisted", "no data found", "no timezone found", "yfpricesmissingerror",
                     "yftzmissingerror", "no price data")
@@ -33,7 +37,7 @@ class YFinancePriceSource:
         for s in symbols:
             shared._ERRORS.pop(s, None)
         try:
-            data = yf.download(symbols, start=start, auto_adjust=True, progress=False, threads=True)
+            data = yf.download(symbols, start=start, auto_adjust=True, progress=False, threads=4)
         except YFRateLimitError as exc:
             raise RateLimited(str(exc)) from exc
         errors = {s: str(shared._ERRORS[s]) for s in symbols if s in shared._ERRORS}
@@ -133,10 +137,55 @@ def _long(frame: pd.DataFrame, symbols: list[str]) -> pd.DataFrame:
     return long[["symbol", "date", "close"]]
 
 
+def _splice(db: Database, long: pd.DataFrame, stored: pd.DataFrame) -> None:
+    """Rescale stored closes before the fetched range when the overlap shows a new adjustment.
+
+    Adjusted closes are rescaled by Yahoo after every split or dividend; a refresh that only covers
+    recent dates would otherwise leave older closes on the old scale, a permanent step in the series.
+    """
+    for sym, g in long.groupby("symbol"):
+        if stored.empty or sym not in stored.columns:
+            continue
+        old = stored[sym].dropna()
+        new = g.set_index("date")["close"].astype(float)
+        common = old.index.intersection(new.index)
+        common = common[(old[common] != 0).to_numpy()]
+        if not len(common):
+            continue
+        ratio = float((new[common] / old[common]).median())
+        if np.isfinite(ratio) and ratio > 0 and abs(ratio - 1) > _SPLICE_TOLERANCE:
+            db.rescale_underlying_prices(sym, new.index.min(), ratio)
+
+
+def _missing_data(msg: str | None) -> bool:
+    return msg is None or any(m in str(msg).lower() for m in _MISSING_MARKERS)
+
+
+def _targets(df: pd.DataFrame, today: date, direct: set[str]) -> list:
+    return [i for i in df.index if _is_target(df.loc[i], today, direct)]
+
+
+def has_price_work(db: Database, today: str) -> bool:
+    """True when some mapped underlying is due for a price download."""
+    df = db.get_underlyings()
+    return bool(_targets(df, date.fromisoformat(today), _direct_tickers(db)))
+
+
+def _priority(df: pd.DataFrame, i, today: date, exposure: dict[str, float]) -> float:
+    """Exposure × staleness: days since the last stored close, capped at 30 (30 when none is stored)."""
+    last = _day(df.at[i, "last_price_date"])
+    stale = _MAX_STALE_DAYS if last is None else min(max((today - last).days, 0), _MAX_STALE_DAYS)
+    return exposure.get(df.at[i, "key"], 0.0) * stale
+
+
 def collect_underlying_prices(
-    db: Database, source, today: str, batch_size: int = 200, deadline: float | None = None,
-    pause: float = 1.0, sleep=time.sleep,
+    db: Database, source, today: str, batch_size: int = 50, deadline: float | None = None,
+    pause: float = 45.0, sleep=time.sleep,
 ) -> dict:
+    """FX rates first, then symbols in priority order (exposure × staleness), ``pause`` seconds between batches.
+
+    batch_size=50 and pause=45 s are an unverified guess at Yahoo's limiter (see src/data/CLAUDE.md).
+    """
     today_d = date.fromisoformat(today)
     default_start = history_start(db, today_d)
     direct = _direct_tickers(db)
@@ -144,37 +193,34 @@ def collect_underlying_prices(
     stats = db.underlying_price_stats()
     last = dict(zip(stats["symbol"], stats["last"]))
 
-    targets = [i for i in df.index if _is_target(df.loc[i], today_d, direct)]
-    groups: dict[str, list] = {}
-    for i in targets:
-        groups.setdefault(_start_for(last, df.at[i, "symbol"], default_start), []).append(i)
+    targets = _targets(df, today_d, direct)
+    exposure = key_exposure(db) if targets else {}
+    targets.sort(key=lambda i: (-_priority(df, i, today_d, exposure), df.at[i, "key"]))
+    batches = [targets[k:k + batch_size] for k in range(0, len(targets), batch_size)]
 
-    batches = []
-    for start in sorted(groups):
-        idxs = sorted(groups[start], key=lambda i: df.at[i, "symbol"])
-        for k in range(0, len(idxs), batch_size):
-            batches.append((start, idxs[k:k + batch_size]))
+    fx, rate_limited, error, stopped = _collect_fx(db, source, df, default_start, bool(targets), deadline)
 
-    downloaded = no_data = done = 0
-    rate_limited = False
-    error = None
-    stopped = False
-    for start, chunk in batches:
-        if deadline is not None and time.monotonic() > deadline:
-            stopped = True
+    downloaded = no_data = done = retry = 0
+    for n, chunk in enumerate(batches):
+        if stopped:
             break
-        symbols = [df.at[i, "symbol"] for i in chunk]
+        if n:
+            sleep(pause)
+        if deadline is not None and time.monotonic() > deadline:
+            break
+        symbols = list(dict.fromkeys(df.at[i, "symbol"] for i in chunk))
+        start = min(_start_for(last, s, default_start) for s in symbols)
         try:
             frame, errors = source.download(symbols, start)
         except RateLimited:
-            rate_limited = stopped = True
+            rate_limited = True
             break
         except Exception as exc:  # noqa: BLE001 - any source failure stops the run with progress saved
             error = str(exc) or type(exc).__name__
-            stopped = True
             break
         long = _long(frame, symbols)
         if not long.empty:
+            _splice(db, long, db.get_underlying_prices(symbols))
             db.upsert_underlying_prices(long)
         st = db.underlying_price_stats(symbols).set_index("symbol")
         got = set(long["symbol"])
@@ -185,57 +231,54 @@ def collect_underlying_prices(
                 df.at[i, "first_price_date"] = pd.Timestamp(s["first"]).date().isoformat()
                 df.at[i, "last_price_date"] = pd.Timestamp(s["last"]).date().isoformat()
                 df.at[i, "price_count"] = int(s["count"])
-            has_store = sym in st.index
-            if sym in got or has_store:  # stored history is never downgraded
+            if sym in got or sym in st.index:  # stored history is never downgraded
                 df.at[i, "price_status"] = "ok"
                 downloaded += 1
-            else:
+            elif _missing_data(errors.get(sym)):
                 df.at[i, "price_status"] = "no_data"
                 no_data += 1
+            else:  # a per-symbol failure that is not "no data": stays pending, tried again next run
+                retry += 1
+                continue
             df.at[i, "prices_tried_at"] = today
         db.save_underlyings(df)
         done += len(chunk)
-        sleep(pause)
-
-    fx: list[str] = []
-    if not stopped:
-        if deadline is not None and time.monotonic() > deadline:
-            stopped = True
-        else:
-            fx, rate_limited, error = _collect_fx(
-                db, source, df, default_start, rate_limited, error, refresh=done > 0, deadline=deadline)
 
     return {"downloaded": downloaded, "no_data": no_data, "fx": fx,
-            "remaining": len(targets) - done, "rate_limited": rate_limited, "error": error}
+            "remaining": len(targets) - done + retry, "rate_limited": rate_limited, "error": error}
 
 
-def _collect_fx(db, source, df, default_start, rate_limited, error, refresh, deadline=None):
-    ok = df[df["price_status"] == "ok"]
-    currencies = sorted({c for c in (_clean(v) for v in ok["currency"]) if c and c != "USD"})
+def _collect_fx(db, source, df, default_start, refresh, deadline=None):
+    """FX for the currency of every row with a symbol. Returns (currencies with data, rate_limited, error, stopped).
+
+    Without symbol work this run (``refresh`` false) only rates never stored are fetched.
+    """
+    mapped = df[df["symbol"].map(_clean).notna()]
+    currencies = sorted({c for c in (_clean(v) for v in mapped["currency"]) if c and c != "USD"})
     syms = {c: fx_symbol(c) for c in currencies}
     if not syms:
-        return [], rate_limited, error
+        return [], False, None, False
     stats = db.underlying_price_stats(list(syms.values()))
     last = dict(zip(stats["symbol"], stats["last"]))
     by_start: dict[str, list[str]] = {}
     for c, s in syms.items():
-        if not refresh and s in last:  # nothing new this run: only fetch rates never stored
+        if not refresh and s in last:
             continue
         by_start.setdefault(_start_for(last, s, default_start), []).append(s)
     for start in sorted(by_start):
         if deadline is not None and time.monotonic() > deadline:
-            break
+            return _fx_with_data(db, syms), False, None, True
         group = by_start[start]
         try:
             frame, _ = source.download(group, start)
         except RateLimited:
-            return _fx_with_data(db, syms), True, error
+            return _fx_with_data(db, syms), True, None, True
         except Exception as exc:  # noqa: BLE001
-            return _fx_with_data(db, syms), rate_limited, str(exc) or type(exc).__name__
+            return _fx_with_data(db, syms), False, str(exc) or type(exc).__name__, True
         long = _long(frame, group)
         if not long.empty:
             db.upsert_underlying_prices(long)
-    return _fx_with_data(db, syms), rate_limited, error
+    return _fx_with_data(db, syms), False, None, False
 
 
 def _fx_with_data(db, syms: dict[str, str]) -> list[str]:
