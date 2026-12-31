@@ -54,6 +54,7 @@ on first call via `_init_store`):
 | `get_underlyings` / `save_underlyings` | The underlyings table (`UNDERLYING_COLUMNS`); save is atomic and keeps only those columns | — |
 | `get_underlying_prices(symbols, start)` | Wide closes per symbol; a held asset's ticker is read from `prices/` | — |
 | `upsert_underlying_prices(df_long)` / `underlying_price_stats()` | Merge on `(symbol, date)` keeping the last; per-symbol first/last/count | — |
+| `rescale_underlying_prices(symbol, before_date, factor)` | Multiply a symbol's stored closes before a date (adjusted-close splice after a split or dividend) | — |
 | `get_sector_betas` / `save_sector_betas` | Long-format pairwise betas | — |
 
 ## Invariants you must respect
@@ -107,8 +108,9 @@ If you need real "is this ticker known", call `get_all_tickers()`.
 
 ## Schema auto-migration
 
-`_init_store()` checks each table for missing columns and backfills with
-the defaults in `_MIGRATION_DEFAULTS`. Currently:
+`_init_store()` checks each table's parquet schema (not its rows) for
+missing columns and backfills with the defaults in `_MIGRATION_DEFAULTS`,
+writing through `_write_parquet_atomic`. Currently:
 
 ```python
 {"income_rate": 0.0, "payment_frequency": 1, "source": "csv"}

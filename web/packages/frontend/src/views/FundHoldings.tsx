@@ -392,7 +392,7 @@ export function FundHoldings({ dataDir }: { dataDir: string }) {
             {data.underlyings.priced.toLocaleString('en-US')} of {data.underlyings.total.toLocaleString('en-US')} underlyings priced
             {data.underlyings.last_priced_at && `, prices updated ${when(data.underlyings.last_priced_at)}`}
             {data.underlyings.priced === 0 && (
-              <>. Run <code>invest-monitor underlyings update</code> once to fill prices (about an hour).</>
+              <>. Run <code>invest-monitor underlyings update</code> to fill prices: the first fill takes several hours (Yahoo rate limits), and the command keeps going until it is done.</>
             )}
           </p>
         )}

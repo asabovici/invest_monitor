@@ -443,7 +443,7 @@ Each job runs inside a try/except. Exceptions are captured into `production_runs
 
 ### Underlying symbols and prices
 
-The daily `collect_underlying_prices` job (also run after each `refresh_fund_holdings`) maps fund holdings to exchange symbols through OpenFIGI and collects their prices and FX rates, resuming where it stopped. The first fill can take an hour; `invest-monitor underlyings update` does it in one go (`--minutes N` caps it, `invest-monitor underlyings status` shows coverage). Setting `OPENFIGI_API_KEY` in `.env` makes it faster.
+The `collect_underlying_prices` job runs every 2 hours with a 30-minute budget (and after each `refresh_fund_holdings`): it maps fund holdings to exchange symbols through OpenFIGI and collects their prices and FX rates, largest exposure first, resuming where it stopped. The first fill takes several hours because Yahoo rate limits the downloads; `invest-monitor underlyings update` keeps going until it is done, waiting 25 minutes whenever it is rate limited (Ctrl-C stops it and keeps the progress; `--minutes N` makes one bounded run instead, `invest-monitor underlyings status` shows coverage). Setting `OPENFIGI_API_KEY` in `.env` makes the mapping faster.
 
 ### How to wire automation
 
