@@ -540,6 +540,11 @@ export interface AssetRow {
   /** Dollars per share per payment for Stock, ETF, Fund and Crypto; annual percent for Bond, CD and Cash. */
   income_rate: number
   payment_frequency: number
+  /** Null when unset. */
+  cusip: string | null
+  isin: string | null
+  /** SEC series/class id; only for ETF and Fund. */
+  edgar_id: string | null
 }
 export interface AssetList { assets: AssetRow[] }
 export interface CreateAssetBody {
@@ -550,6 +555,10 @@ export interface CreateAssetBody {
   sector?: string
   income_rate?: number
   payment_frequency?: number
+  /** `""` clears on update. */
+  cusip?: string
+  isin?: string
+  edgar_id?: string
 }
 export type UpdateAssetBody = Partial<Omit<CreateAssetBody, 'ticker'>>
 
@@ -689,4 +698,92 @@ export const fetchWealthProjection = (
   scope: { dataDir?: string; portfolio?: string | null; group?: string | null },
 ) => post<WealthProjection>(
   `/wealth/projection${qs({ portfolio: scope.portfolio, group: scope.group })}`, body, scope.dataDir,
+)
+
+// ── Fund holdings ───────────────────────────────────────────────────────────
+
+export interface FundSnapshotInfo {
+  as_of_date: string
+  source: 'csv' | 'edgar'
+  filing_id: string | null
+  holdings: number
+}
+export interface FundStatus {
+  ticker: string
+  name: string
+  asset_type: string
+  edgar_id: string | null
+  /** Newest first. */
+  snapshots: FundSnapshotInfo[]
+  in_use: FundSnapshotInfo | null
+  last_tried_at: string | null
+  last_status: 'ok' | 'unchanged' | 'not_found' | 'error' | null
+  last_message: string | null
+}
+export interface AmbiguousIdentifier { ticker: string; isins: string[] }
+export interface FundHoldingsList {
+  funds: FundStatus[]
+  ambiguous: AmbiguousIdentifier[]
+  identity_set: boolean
+}
+export interface RefreshResult {
+  refreshed: string[]
+  unchanged: string[]
+  not_found: string[]
+  /** "TICKER: message" */
+  failed: string[]
+  filled_identifiers: string[]
+}
+export interface HoldingRow {
+  holding_ticker: string | null
+  holding_name: string
+  /** A fraction (0.05 = 5%). */
+  weight: number
+  cusip: string | null
+  isin: string | null
+  country: string | null
+  asset_category: string | null
+  issuer_category: string | null
+  value_usd: number | null
+  maturity_date: string | null
+  coupon: number | null
+  payoff: string | null
+  sector: string | null
+}
+export interface HoldingsPage {
+  fund_ticker: string
+  as_of_date: string
+  source: string
+  total: number
+  offset: number
+  rows: HoldingRow[]
+}
+
+export const fetchFundHoldings = (dataDir?: string) =>
+  get<FundHoldingsList>('/fund-holdings', dataDir)
+
+/** `null` refreshes every fund; the body is always sent. */
+export const refreshFundHoldings = (tickers: string[] | null, dataDir?: string) =>
+  post<RefreshResult>('/fund-holdings/refresh', tickers ? { tickers } : {}, dataDir)
+
+export const uploadFundHoldingsCsv = (
+  ticker: string, asOf: string, csvText: string, dataDir?: string,
+) => post<FundStatus>(
+  `/fund-holdings/${seg(ticker)}/csv`, { as_of_date: asOf, csv_text: csvText }, dataDir,
+)
+
+export const fetchFundHoldingsPage = (
+  ticker: string,
+  opts: { asOf?: string; source?: string; q?: string; offset?: number; limit?: number },
+  dataDir?: string,
+) => get<HoldingsPage>(
+  `/fund-holdings/${seg(ticker)}/holdings${qs({
+    as_of: opts.asOf, source: opts.source, q: opts.q, offset: opts.offset, limit: opts.limit,
+  })}`, dataDir,
+)
+
+export const deleteFundHoldingsSnapshot = (
+  ticker: string, asOf: string, source: string, dataDir?: string,
+) => del<void>(
+  `/fund-holdings/${seg(ticker)}/snapshots/${seg(asOf)}${qs({ source })}`, dataDir,
 )

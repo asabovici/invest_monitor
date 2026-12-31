@@ -4,6 +4,7 @@ import { Attribution } from './views/Attribution'
 import { Correlation } from './views/Correlation'
 import { Dashboard } from './views/Dashboard'
 import { Exposure } from './views/Exposure'
+import { FundHoldings } from './views/FundHoldings'
 import { Groups } from './views/Groups'
 import { Holdings } from './views/Holdings'
 import { Income } from './views/Income'
@@ -20,11 +21,11 @@ import { Trades } from './views/Trades'
 
 type View =
   | 'dashboard' | 'holdings' | 'performance' | 'prices' | 'attribution'
-  | 'exposure' | 'risk' | 'correlation' | 'stress' | 'projection' | 'retirement' | 'income' | 'trades' | 'positions' | 'securities' | 'portfolios' | 'groups'
+  | 'exposure' | 'risk' | 'correlation' | 'stress' | 'projection' | 'retirement' | 'income' | 'trades' | 'positions' | 'securities' | 'funds' | 'portfolios' | 'groups'
 
 const VIEWS: View[] = [
   'dashboard', 'holdings', 'performance', 'prices', 'attribution', 'exposure', 'risk',
-  'correlation', 'stress', 'projection', 'retirement', 'income', 'trades', 'positions', 'securities', 'portfolios', 'groups',
+  'correlation', 'stress', 'projection', 'retirement', 'income', 'trades', 'positions', 'securities', 'funds', 'portfolios', 'groups',
 ]
 
 /** The scope is one portfolio, one group, or neither (every portfolio — the
@@ -132,6 +133,10 @@ const NAV: { id: View; label: string; icon: ReactNode }[] = [
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
       <rect x="4" y="3" width="16" height="18" rx="2" /><path d="M8 8h8M8 12h8M8 16h5" />
     </svg>) },
+  { id: 'funds', label: 'Fund holdings', icon: (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+      <path d="M12 3a9 9 0 109 9h-9z" /><path d="M15 3.5A9 9 0 0120.5 9H15z" />
+    </svg>) },
   { id: 'portfolios', label: 'Portfolios', icon: (
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
       <path d="M3 7h18v12H3zM9 7V5h6v2" /><path d="M3 12h18" />
@@ -146,7 +151,7 @@ const TITLES: Record<View, string> = {
   dashboard: 'Portfolio', holdings: 'Holdings', performance: 'Performance', prices: 'Prices',
   attribution: 'Attribution', exposure: 'Exposure', risk: 'Risk',
   correlation: 'Correlation', stress: 'Stress test', projection: 'Projection', retirement: 'Retirement', income: 'Income',
-  trades: 'Trades', positions: 'Positions', securities: 'Security master',
+  trades: 'Trades', positions: 'Positions', securities: 'Security master', funds: 'Fund holdings',
   portfolios: 'Portfolios', groups: 'Groups',
 }
 
@@ -383,6 +388,8 @@ export default function App() {
                      onRailChange={() => setRailTick((t) => t + 1)} />
         ) : route.view === 'securities' ? (
           <SecurityMaster key={dataDir} dataDir={dataDir} />
+        ) : route.view === 'funds' ? (
+          <FundHoldings key={dataDir} dataDir={dataDir} />
         ) : route.view === 'portfolios' ? (
           <Portfolios key={dataDir} dataDir={dataDir} onChanged={portfoliosChanged} />
         ) : route.view === 'groups' ? (

@@ -20,10 +20,22 @@ const rateUnit = (type: string) =>
 interface Draft {
   name: string; asset_type: string; currency: string; sector: string
   income_rate: string; payment_frequency: string
+  cusip: string; isin: string; edgar_id: string
+}
+
+/** Only ETF and Fund rows carry an EDGAR series id. */
+const EDGAR_TYPES = new Set(['ETF', 'Fund'])
+
+/** Client-side shape checks; the server stays the authority for check digits. */
+function idProblem(cusip: string, isin: string): string | null {
+  if (cusip && cusip.length !== 9) return 'A CUSIP is 9 characters.'
+  if (isin && isin.length !== 12) return 'An ISIN is 12 characters.'
+  return null
 }
 const draftOf = (a: AssetRow): Draft => ({
   name: a.name, asset_type: a.asset_type, currency: a.currency, sector: a.sector,
   income_rate: String(a.income_rate), payment_frequency: String(a.payment_frequency),
+  cusip: a.cusip ?? '', isin: a.isin ?? '', edgar_id: a.edgar_id ?? '',
 })
 
 /** Only the fields that differ from what is stored, so an edit sends what changed. */
@@ -35,6 +47,12 @@ function changes(a: AssetRow, d: Draft): UpdateAssetBody {
   if (d.sector.trim() !== a.sector) out.sector = d.sector.trim()
   if (Number(d.income_rate) !== a.income_rate) out.income_rate = Number(d.income_rate)
   if (Number(d.payment_frequency) !== a.payment_frequency) out.payment_frequency = Number(d.payment_frequency)
+  // A cleared field goes as "", which the API reads as "unset".
+  if (d.cusip.trim() !== (a.cusip ?? '')) out.cusip = d.cusip.trim()
+  if (d.isin.trim() !== (a.isin ?? '')) out.isin = d.isin.trim()
+  if (EDGAR_TYPES.has(d.asset_type) && d.edgar_id.trim() !== (a.edgar_id ?? '')) {
+    out.edgar_id = d.edgar_id.trim()
+  }
   return out
 }
 
@@ -54,6 +72,9 @@ export function SecurityMaster({ dataDir }: { dataDir: string }) {
   const [sector, setSector] = useState('')
   const [rate, setRate] = useState('0')
   const [frequency, setFrequency] = useState('1')
+  const [cusip, setCusip] = useState('')
+  const [isin, setIsin] = useState('')
+  const [edgarId, setEdgarId] = useState('')
   const [adding, setAdding] = useState(false)
   const [formError, setFormError] = useState<string | null>(null)
 
@@ -105,6 +126,8 @@ export function SecurityMaster({ dataDir }: { dataDir: string }) {
     if (d.income_rate.trim() === '' || !(rateNum >= 0 && rateNum <= 10000)) {
       return fail('Income rate must be between 0 and 10,000.')
     }
+    const problem = idProblem(d.cusip.trim(), d.isin.trim())
+    if (problem) return fail(problem)
     const body = changes(a, d)
     if (Object.keys(body).length === 0) return
     setRowError(null); setBusy(a.ticker)
@@ -126,15 +149,21 @@ export function SecurityMaster({ dataDir }: { dataDir: string }) {
       setFormError('A currency is required.')
     } else if (rate.trim() === '' || !(r >= 0 && r <= 10000)) {
       setFormError('Income rate must be between 0 and 10,000.')
+    } else if (idProblem(cusip.trim(), isin.trim())) {
+      setFormError(idProblem(cusip.trim(), isin.trim()))
     } else {
       setFormError(null); setAdding(true)
       createAsset({
         ticker: t, name: name.trim(), asset_type: assetType, currency: currency.trim(),
         sector: sector.trim(), income_rate: r, payment_frequency: Number(frequency),
+        ...(cusip.trim() ? { cusip: cusip.trim() } : {}),
+        ...(isin.trim() ? { isin: isin.trim() } : {}),
+        ...(edgarId.trim() && EDGAR_TYPES.has(assetType) ? { edgar_id: edgarId.trim() } : {}),
       }, dataDir)
         .then((row) => {
           setAssets((all) => [...(all ?? []), row].sort((a, b) => a.ticker.localeCompare(b.ticker)))
           setTicker(''); setName(''); setSector(''); setRate('0'); setFrequency('1')
+          setCusip(''); setIsin(''); setEdgarId('')
         })
         .catch((err) => setFormError(asError(err).message))
         .finally(() => setAdding(false))
@@ -185,6 +214,23 @@ export function SecurityMaster({ dataDir }: { dataDir: string }) {
                 {PAYMENT_FREQUENCIES.map((f) => <option key={f} value={f}>{FREQUENCY_LABEL[f]}</option>)}
               </select>
             </div>
+            <div className="field">
+              <label htmlFor="a-cusip">CUSIP</label>
+              <input id="a-cusip" type="text" value={cusip} autoComplete="off" maxLength={9}
+                     style={{ width: 110 }} onChange={(e) => setCusip(e.target.value.toUpperCase())} />
+            </div>
+            <div className="field">
+              <label htmlFor="a-isin">ISIN</label>
+              <input id="a-isin" type="text" value={isin} autoComplete="off" maxLength={12}
+                     style={{ width: 130 }} onChange={(e) => setIsin(e.target.value.toUpperCase())} />
+            </div>
+            {EDGAR_TYPES.has(assetType) && (
+              <div className="field">
+                <label htmlFor="a-edgar">EDGAR id</label>
+                <input id="a-edgar" type="text" value={edgarId} autoComplete="off"
+                       style={{ width: 110 }} onChange={(e) => setEdgarId(e.target.value.toUpperCase())} />
+              </div>
+            )}
             <button type="submit" className="seg" aria-pressed="true"
                     disabled={adding || assets === null} style={{ alignSelf: 'flex-end' }}>
               {adding ? 'Adding…' : 'Add asset'}
@@ -222,7 +268,7 @@ export function SecurityMaster({ dataDir }: { dataDir: string }) {
                 <thead>
                   <tr>
                     <th>Ticker</th><th>Name</th><th>Type</th><th>Currency</th>
-                    <th>Sector</th><th className="r">Income rate</th><th>Pays</th><th />
+                    <th>Sector</th><th className="r">Income rate</th><th>Pays</th><th>CUSIP</th><th>ISIN</th><th>EDGAR id</th><th />
                   </tr>
                 </thead>
                 <tbody>
@@ -263,6 +309,19 @@ export function SecurityMaster({ dataDir }: { dataDir: string }) {
                                   onChange={(e) => setDraft(a, { payment_frequency: e.target.value })}>
                             {PAYMENT_FREQUENCIES.map((f) => <option key={f} value={f}>{FREQUENCY_LABEL[f]}</option>)}
                           </select>
+                        </td>
+                        <td><input type="text" aria-label={`${a.ticker} CUSIP`} value={d.cusip}
+                                   disabled={rowBusy} maxLength={9} style={{ width: 100 }}
+                                   onChange={(e) => setDraft(a, { cusip: e.target.value.toUpperCase() })} /></td>
+                        <td><input type="text" aria-label={`${a.ticker} ISIN`} value={d.isin}
+                                   disabled={rowBusy} maxLength={12} style={{ width: 120 }}
+                                   onChange={(e) => setDraft(a, { isin: e.target.value.toUpperCase() })} /></td>
+                        <td>
+                          {EDGAR_TYPES.has(d.asset_type) ? (
+                            <input type="text" aria-label={`${a.ticker} EDGAR id`} value={d.edgar_id}
+                                   disabled={rowBusy} style={{ width: 100 }}
+                                   onChange={(e) => setDraft(a, { edgar_id: e.target.value.toUpperCase() })} />
+                          ) : '—'}
                         </td>
                         <td style={{ whiteSpace: 'nowrap' }}>
                           <button type="button" className="seg" aria-pressed="false"
