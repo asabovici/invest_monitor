@@ -1,8 +1,12 @@
+from datetime import date, timedelta
+
 import pandas as pd
 import pytest
+import yfinance as yf
+from yfinance import shared
 
 from src.data.openfigi import RateLimited
-from src.data.underlying_prices import collect_underlying_prices, get_fx_rates, history_start
+from src.data.underlying_prices import YFinancePriceSource, collect_underlying_prices, get_fx_rates, history_start
 from src.database.database import Database
 from src.models import Asset, AssetType
 
@@ -62,7 +66,7 @@ def test_history_start_ignores_cash(db):
 
 def test_history_start_default(tmp_path):
     d = Database(str(tmp_path))
-    assert history_start(d) < "2026-12-31"
+    assert history_start(d, date(2026, 12, 30)) == (date(2026, 12, 30) - timedelta(days=5 * 365)).isoformat()
 
 
 def test_first_fill(db):
@@ -93,7 +97,11 @@ def test_incremental_same_day_and_retry(db):
     assert not long.duplicated(["symbol", "date"]).any()
 
     src = FakeSource()
-    collect_underlying_prices(db, src, "2027-01-06", sleep=lambda s: None)
+    collect_underlying_prices(db, src, "2027-01-02", sleep=lambda s: None)  # 3 days after first try
+    assert "DEAD.L" not in src.requested()
+
+    src = FakeSource()
+    collect_underlying_prices(db, src, "2027-01-06", sleep=lambda s: None)  # 7 days
     assert "DEAD.L" in src.requested() and "ERR.T" in src.requested()
 
 
@@ -103,8 +111,6 @@ def test_rate_limit_mid_run(db):
     assert res["rate_limited"] and res["fx"] == []
     assert res["remaining"] == 3
     assert _st(db, "7203.T")["price_status"] == "ok"
-    for sym in ("AAPL", "DEAD.L", "ERR.T"):
-        pass
     pend = db.get_underlyings()
     pend = pend[pend["price_status"] == "pending"]
     assert len(pend) == 3 and pend["prices_tried_at"].isna().all()
@@ -149,3 +155,49 @@ def test_fx_rates(db):
     collect_underlying_prices(db, FakeSource(), "2026-12-30", sleep=lambda s: None)
     fx = get_fx_rates(db, ["JPY", "USD"])
     assert list(fx.columns) == ["JPY", "USD"] and (fx["USD"] == 1.0).all() and fx["JPY"].notna().any()
+
+
+def test_stored_ok_symbol_erroring_stays_ok(db):
+    collect_underlying_prices(db, FakeSource(), "2026-12-30", sleep=lambda s: None)
+    before = _st(db, "AAPL")["price_count"]
+
+    class ErrSource(FakeSource):
+        def download(self, symbols, start):
+            return pd.DataFrame(index=pd.DatetimeIndex([])), {s: "boom" for s in symbols if s == "AAPL"}
+
+    collect_underlying_prices(db, ErrSource(), "2026-12-31", sleep=lambda s: None)
+    a = _st(db, "AAPL")
+    assert a["price_status"] == "ok" and a["price_count"] == before and a["prices_tried_at"] == "2026-12-31"
+
+
+def _fake_yf(monkeypatch, errors, frame=None):
+    def fake(symbols, **kw):
+        shared._ERRORS.clear()
+        shared._ERRORS.update(errors)
+        return frame if frame is not None else pd.DataFrame()
+    monkeypatch.setattr(yf, "download", fake)
+
+
+def test_source_connection_failure_raises(monkeypatch):
+    _fake_yf(monkeypatch, {"A": "ConnectionError('dns')", "B": "Timeout()"})
+    with pytest.raises(RuntimeError, match="yfinance download failed"):
+        YFinancePriceSource().download(["A", "B"], "2026-01-01")
+
+
+def test_source_missing_data_does_not_raise(monkeypatch):
+    _fake_yf(monkeypatch, {"A": "possibly delisted; no price data found"})
+    frame, errors = YFinancePriceSource().download(["A"], "2026-01-01")
+    assert frame.empty and "A" in errors
+
+
+def test_source_rate_limit_marker(monkeypatch):
+    _fake_yf(monkeypatch, {"A": "Too Many Requests. Rate limited"})
+    with pytest.raises(RateLimited):
+        YFinancePriceSource().download(["A"], "2026-01-01")
+
+
+def test_source_single_symbol_one_column(monkeypatch):
+    idx = pd.date_range("2026-01-01", periods=3)
+    _fake_yf(monkeypatch, {}, pd.DataFrame({"Close": [1.0, 2.0, 3.0], "Open": [1.0, 2.0, 3.0]}, index=idx))
+    frame, _ = YFinancePriceSource().download(["A"], "2026-01-01")
+    assert list(frame.columns) == ["A"] and len(frame) == 3

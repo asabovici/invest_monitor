@@ -817,8 +817,15 @@ class Database:
         out = out.sort_values(["symbol", "date"]).reset_index(drop=True)
         _write_parquet_atomic(out, self._underlying_prices_path())
 
-    def underlying_price_stats(self) -> pd.DataFrame:
-        df = pd.read_parquet(self._underlying_prices_path())
+    def underlying_price_stats(self, symbols: Optional[List[str]] = None) -> pd.DataFrame:
+        if symbols is None:
+            df = pd.read_parquet(self._underlying_prices_path())
+        else:
+            try:
+                df = pd.read_parquet(self._underlying_prices_path(), filters=[("symbol", "in", list(symbols))])
+            except (pa.ArrowTypeError, pa.ArrowInvalid):  # an old empty file has a null-typed symbol column
+                df = pd.read_parquet(self._underlying_prices_path())
+                df = df[df["symbol"].isin(symbols)]
         if df.empty:
             return pd.DataFrame(columns=["symbol", "first", "last", "count"])
         g = df.groupby("symbol")["date"]

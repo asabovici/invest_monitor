@@ -18,6 +18,8 @@ from src.database.database import Database
 _NO_DATA_RETRY_DAYS = 7
 _OVERLAP_DAYS = 7
 _RATE_MARKERS = ("Rate limit", "Too Many Requests")
+_MISSING_MARKERS = ("possibly delisted", "no data found", "no timezone found", "yfpricesmissingerror",
+                    "yftzmissingerror", "no price data")
 
 
 class YFinancePriceSource:
@@ -37,6 +39,12 @@ class YFinancePriceSource:
         errors = {s: str(shared._ERRORS[s]) for s in symbols if s in shared._ERRORS}
         if any(m in msg for msg in errors.values() for m in _RATE_MARKERS):
             raise RateLimited("yfinance rate limit")
+        if len(errors) == len(symbols) and not any(
+            m in msg.lower() for msg in errors.values() for m in _MISSING_MARKERS
+        ):
+            # yfinance swallows network failures per ticker; every symbol failing without a
+            # missing-data message means the download itself failed, not that the symbols have no data.
+            raise RuntimeError(f"yfinance download failed: {next(iter(errors.values()))}")
         if data is None or data.empty:
             return pd.DataFrame(columns=symbols), errors
         close = data["Close"]
@@ -63,7 +71,7 @@ def _direct_tickers(db: Database) -> set[str]:
     return set(a.loc[~a["asset_type"].isin(["Cash", "CD"]), "ticker"])
 
 
-def history_start(db: Database) -> str:
+def history_start(db: Database, today: date | None = None) -> str:
     """Earliest first date over directly held, non-cash price files; today - 5 years if none."""
     a = db.get_all_assets()
     firsts = []
@@ -76,7 +84,7 @@ def history_start(db: Database) -> str:
             firsts.append(pd.Timestamp(idx.min()).date())
     if firsts:
         return min(firsts).isoformat()
-    return (date.today() - timedelta(days=5 * 365)).isoformat()
+    return ((today or date.today()) - timedelta(days=5 * 365)).isoformat()
 
 
 def _day(ts) -> date | None:
@@ -130,7 +138,7 @@ def collect_underlying_prices(
     pause: float = 1.0, sleep=time.sleep,
 ) -> dict:
     today_d = date.fromisoformat(today)
-    default_start = history_start(db)
+    default_start = history_start(db, today_d)
     direct = _direct_tickers(db)
     df = db.get_underlyings().astype(object)
     stats = db.underlying_price_stats()
@@ -168,7 +176,7 @@ def collect_underlying_prices(
         long = _long(frame, symbols)
         if not long.empty:
             db.upsert_underlying_prices(long)
-        st = db.underlying_price_stats().set_index("symbol")
+        st = db.underlying_price_stats(symbols).set_index("symbol")
         got = set(long["symbol"])
         for i in chunk:
             sym = df.at[i, "symbol"]
@@ -178,7 +186,7 @@ def collect_underlying_prices(
                 df.at[i, "last_price_date"] = pd.Timestamp(s["last"]).date().isoformat()
                 df.at[i, "price_count"] = int(s["count"])
             has_store = sym in st.index
-            if sym in got or (has_store and sym not in errors):
+            if sym in got or has_store:  # stored history is never downgraded
                 df.at[i, "price_status"] = "ok"
                 downloaded += 1
             else:
@@ -194,19 +202,20 @@ def collect_underlying_prices(
         if deadline is not None and time.monotonic() > deadline:
             stopped = True
         else:
-            fx, rate_limited, error = _collect_fx(db, source, df, default_start, rate_limited, error, refresh=done > 0)
+            fx, rate_limited, error = _collect_fx(
+                db, source, df, default_start, rate_limited, error, refresh=done > 0, deadline=deadline)
 
     return {"downloaded": downloaded, "no_data": no_data, "fx": fx,
             "remaining": len(targets) - done, "rate_limited": rate_limited, "error": error}
 
 
-def _collect_fx(db, source, df, default_start, rate_limited, error, refresh):
+def _collect_fx(db, source, df, default_start, rate_limited, error, refresh, deadline=None):
     ok = df[df["price_status"] == "ok"]
     currencies = sorted({c for c in (_clean(v) for v in ok["currency"]) if c and c != "USD"})
     syms = {c: fx_symbol(c) for c in currencies}
     if not syms:
         return [], rate_limited, error
-    stats = db.underlying_price_stats()
+    stats = db.underlying_price_stats(list(syms.values()))
     last = dict(zip(stats["symbol"], stats["last"]))
     by_start: dict[str, list[str]] = {}
     for c, s in syms.items():
@@ -214,6 +223,8 @@ def _collect_fx(db, source, df, default_start, rate_limited, error, refresh):
             continue
         by_start.setdefault(_start_for(last, s, default_start), []).append(s)
     for start in sorted(by_start):
+        if deadline is not None and time.monotonic() > deadline:
+            break
         group = by_start[start]
         try:
             frame, _ = source.download(group, start)
@@ -228,7 +239,7 @@ def _collect_fx(db, source, df, default_start, rate_limited, error, refresh):
 
 
 def _fx_with_data(db, syms: dict[str, str]) -> list[str]:
-    have = set(db.underlying_price_stats()["symbol"])
+    have = set(db.underlying_price_stats(list(syms.values()))["symbol"])
     return [c for c, s in syms.items() if s in have]
 
 
