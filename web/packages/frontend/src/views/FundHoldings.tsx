@@ -264,7 +264,7 @@ function FundPanel(
                     {page.rows.map((r, i) => (
                       <tr key={`${page.offset + i}`}>
                         <td style={{ fontWeight: 600 }}>{r.holding_ticker ?? '—'}</td>
-                        <SymbolCell row={r} dataDir={dataDir}
+                        <SymbolCell key={`${r.underlying_key ?? 'none'}:${r.symbol ?? ''}:${r.symbol_source ?? ''}`} row={r} dataDir={dataDir}
                                     onSaved={() => { setNonce((n) => n + 1); void onChanged() }} />
                         <td>{r.holding_name}</td>
                         <td>{r.isin ?? '—'}</td>
@@ -419,7 +419,7 @@ export function FundHoldings({ dataDir }: { dataDir: string }) {
                     <td>{f.name}</td>
                     <td>{f.in_use ? snapLabel(f.in_use) : '—'}</td>
                     <td className="r num">{f.in_use ? f.in_use.holdings.toLocaleString('en-US') : '—'}</td>
-                    <td className="r num">{f.priced_pct !== null ? `${(f.priced_pct * 100).toFixed(0)}%` : '—'}</td>
+                    <td className="r num">{f.priced_pct !== null ? `${Math.floor(f.priced_pct * 100)}%` : '—'}</td>
                     <td>
                       {f.last_tried_at
                         ? `${when(f.last_tried_at)}${f.last_status ? ` · ${STATUS_LABEL[f.last_status]}` : ''}`

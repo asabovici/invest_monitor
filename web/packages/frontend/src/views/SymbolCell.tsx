@@ -1,8 +1,9 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { ApiError, setUnderlyingSymbol, type HoldingRow } from '../api'
 
 const SOURCE_TAG: Record<string, string> = {
   holding: 'holding', openfigi: 'OpenFIGI', manual: 'manual', direct: 'direct',
+  pending: 'pending', none: 'no symbol',
 }
 
 /** The Symbol cell of a holdings row: symbol, source tag, priced mark and the manual override. */
@@ -13,18 +14,22 @@ export function SymbolCell(
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
   const inFlight = useRef(false)
+  const mounted = useRef(true)
+  const editKey = useRef<string | null>(null) // the underlying the open editor belongs to
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
   const [error, setError] = useState<string | null>(null)
   const key = row.underlying_key
   const tag = row.symbol_source ? SOURCE_TAG[row.symbol_source] : undefined
 
   const save = (symbol: string | null) => {
-    if (key === null || inFlight.current) return
+    const target = editKey.current
+    if (target === null || inFlight.current) return
     inFlight.current = true
     setError(null); setBusy(true)
-    setUnderlyingSymbol(key, symbol, dataDir)
-      .then(() => { setEditing(false); onSaved() })
-      .catch((e) => setError(e instanceof ApiError ? e.message : String(e)))
-      .finally(() => { inFlight.current = false; setBusy(false) })
+    setUnderlyingSymbol(target, symbol, dataDir)
+      .then(() => { if (mounted.current) setEditing(false); onSaved() })
+      .catch((e) => { if (mounted.current) setError(e instanceof ApiError ? e.message : String(e)) })
+      .finally(() => { inFlight.current = false; if (mounted.current) setBusy(false) })
   }
 
   return (
@@ -35,15 +40,15 @@ export function SymbolCell(
       {key !== null && !editing && (
         <>
           {' '}
-          <button type="button" className="seg" aria-pressed="false"
-                  onClick={() => { setText(row.symbol_source === 'manual' ? row.symbol ?? '' : ''); setError(null); setEditing(true) }}>
+          <button type="button" className="seg"
+                  onClick={() => { editKey.current = key; setText(row.symbol_source === 'manual' ? row.symbol ?? '' : ''); setError(null); setEditing(true) }}>
             Set symbol
           </button>
           {row.symbol_source === 'manual' && (
             <>
               {' '}
-              <button type="button" className="seg" aria-pressed="false" disabled={busy}
-                      onClick={() => save(null)}>
+              <button type="button" className="seg" disabled={busy}
+                      onClick={() => { editKey.current = key; save(null) }}>
                 {busy ? 'Clearing…' : 'Clear'}
               </button>
             </>
@@ -56,11 +61,11 @@ export function SymbolCell(
           <input type="text" value={text} autoComplete="off" placeholder="Symbol" disabled={busy}
                  aria-label="Symbol" style={{ width: 90 }}
                  onChange={(e) => setText(e.target.value)} />{' '}
-          <button type="button" className="seg" aria-pressed="true" disabled={busy || !text.trim()}
+          <button type="button" className="seg" disabled={busy || !text.trim()}
                   onClick={() => save(text.trim())}>
             {busy ? 'Saving…' : 'Save'}
           </button>{' '}
-          <button type="button" className="seg" aria-pressed="false" disabled={busy}
+          <button type="button" className="seg" disabled={busy}
                   onClick={() => setEditing(false)}>Cancel</button>
         </>
       )}
