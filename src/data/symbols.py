@@ -118,21 +118,23 @@ _SUFFIX_CURRENCY: dict[str, str] = {
 _US_TICKER = re.compile(r"^[A-Z]{1,5}(-[A-Z]{1,2})?$")
 
 
-def _normalise(ticker: str) -> str:
-    t = ticker.strip().upper()
+def _normalise(ticker: str | None) -> str:
+    t = (ticker or "").strip().upper()
     if t.endswith(("/", "*")):
         t = t[:-1]
     return re.sub(r"[/. ]", "-", t)
 
 
-def yf_symbol(exch_code: str, ticker: str) -> str | None:
+def yf_symbol(exch_code: str, ticker: str | None) -> str | None:
     """yfinance symbol for an OpenFIGI listing, or None for an unknown exchange."""
     if exch_code not in EXCHANGES:
         return None
     suffix = EXCHANGES[exch_code][0]
     t = _normalise(ticker)
+    if not t:
+        return None
     if exch_code == "HK" and t.isdigit():
-        t = t.zfill(4)
+        t = (t.lstrip("0") or "0").zfill(4)
     elif exch_code in ("KS", "KQ") and t.isdigit():
         t = t.zfill(6)
     elif exch_code == "CH":
@@ -140,7 +142,7 @@ def yf_symbol(exch_code: str, ticker: str) -> str | None:
     return t + suffix
 
 
-def us_symbol(ticker: str) -> str | None:
+def us_symbol(ticker: str | None) -> str | None:
     """Normalised US symbol from a holdings row, or None if it doesn't look like one."""
     t = _normalise(ticker)
     return t if _US_TICKER.match(t) else None
@@ -190,6 +192,7 @@ def choose_listing(
         r
         for r in rows
         if r.get("marketSector") == "Equity"
+        and r.get("ticker")
         and yf_symbol(r.get("exchCode", ""), r.get("ticker", "")) is not None
     ]
     return min(usable, key=key) if usable else None

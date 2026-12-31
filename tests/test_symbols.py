@@ -31,6 +31,12 @@ from src.data.symbols import (
         ("US", " aapl ", "AAPL"),
         ("LN", "BT A", "BT-A.L"),
         ("XX", "ABC", None),
+        ("HK", "00700", "0700.HK"),
+        ("HK", "0", "0000.HK"),
+        ("LN", None, None),
+        ("LN", "", None),
+        ("LN", "  ", None),
+        ("LN", "/", None),
     ],
 )
 def test_yf_symbol(exch, ticker, expected):
@@ -153,8 +159,8 @@ def test_currency_rank_beats_home():
 def test_tie_breaks_composite_then_short_ticker_then_alpha():
     rows = [_row("US", "BB"), _row("US", "A"), _row("US", "AA")]
     assert choose_listing(rows, "US0000000000", "USD")["ticker"] == "A"
-    rows = [_row("US", "BB"), _row("US", "CC", composite=True)]
-    assert choose_listing(rows, "US0000000000", "USD")["ticker"] == "CC"
+    rows = [_row("US", "BB"), _row("US", "CCC", composite=True)]
+    assert choose_listing(rows, "US0000000000", "USD")["ticker"] == "CCC"
     rows = [_row("US", "BB"), _row("US", "AA")]
     assert choose_listing(rows, "US0000000000", "USD")["ticker"] == "AA"
 
@@ -168,3 +174,16 @@ def test_none_when_no_usable_rows():
 def test_missing_isin():
     rows = [_row("US", "AAA"), _row("LN", "AAA")]
     assert choose_listing(rows, None, None)["exchCode"] == "LN"
+
+
+def test_missing_ticker_rows_dropped():
+    no_ticker = _row("US", "X")
+    del no_ticker["ticker"]
+    rows = [no_ticker, {**_row("US", "Y"), "ticker": None}, _row("US", "OK")]
+    assert choose_listing(rows, "US0000000000", "USD")["ticker"] == "OK"
+    assert choose_listing(rows[:2], "US0000000000", "USD") is None
+
+
+def test_us_symbol_none_and_empty():
+    assert us_symbol(None) is None
+    assert us_symbol("  ") is None
