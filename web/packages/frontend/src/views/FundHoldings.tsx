@@ -6,6 +6,7 @@ import {
   type HoldingsPage, type RefreshResult,
 } from '../api'
 import { usd } from '../lib'
+import { SymbolCell } from './SymbolCell'
 
 const PAGE = 100
 
@@ -255,7 +256,7 @@ function FundPanel(
                 <table>
                   <thead>
                     <tr>
-                      <th>Ticker</th><th>Name</th><th>ISIN</th><th>Country</th><th>Category</th>
+                      <th>Ticker</th><th>Symbol</th><th>Name</th><th>ISIN</th><th>Country</th><th>Category</th>
                       <th className="r">Weight</th><th className="r">Value</th><th>Maturity / coupon</th>
                     </tr>
                   </thead>
@@ -263,6 +264,8 @@ function FundPanel(
                     {page.rows.map((r, i) => (
                       <tr key={`${page.offset + i}`}>
                         <td style={{ fontWeight: 600 }}>{r.holding_ticker ?? '—'}</td>
+                        <SymbolCell row={r} dataDir={dataDir}
+                                    onSaved={() => { setNonce((n) => n + 1); void onChanged() }} />
                         <td>{r.holding_name}</td>
                         <td>{r.isin ?? '—'}</td>
                         <td>{r.country ?? '—'}</td>
@@ -384,6 +387,16 @@ export function FundHoldings({ dataDir }: { dataDir: string }) {
           </div>
         )}
 
+        {data.underlyings.total > 0 && (
+          <p className="sub" style={{ paddingTop: 12, margin: 0 }}>
+            {data.underlyings.priced.toLocaleString('en-US')} of {data.underlyings.total.toLocaleString('en-US')} underlyings priced
+            {data.underlyings.last_priced_at && `, prices updated ${when(data.underlyings.last_priced_at)}`}
+            {data.underlyings.priced === 0 && (
+              <>. Run <code>invest-monitor underlyings update</code> once to fill prices (about an hour).</>
+            )}
+          </p>
+        )}
+
         {data.funds.length === 0 ? (
           <p className="sub" style={{ paddingTop: 12 }}>
             No held funds yet. Add an ETF or fund to a portfolio first.
@@ -394,7 +407,7 @@ export function FundHoldings({ dataDir }: { dataDir: string }) {
               <thead>
                 <tr>
                   <th>Ticker</th><th>Name</th><th>In use</th><th className="r">Holdings</th>
-                  <th>Last refresh</th><th>Message</th><th />
+                  <th className="r">% priced</th><th>Last refresh</th><th>Message</th><th />
                 </tr>
               </thead>
               <tbody>
@@ -406,6 +419,7 @@ export function FundHoldings({ dataDir }: { dataDir: string }) {
                     <td>{f.name}</td>
                     <td>{f.in_use ? snapLabel(f.in_use) : '—'}</td>
                     <td className="r num">{f.in_use ? f.in_use.holdings.toLocaleString('en-US') : '—'}</td>
+                    <td className="r num">{f.priced_pct !== null ? `${(f.priced_pct * 100).toFixed(0)}%` : '—'}</td>
                     <td>
                       {f.last_tried_at
                         ? `${when(f.last_tried_at)}${f.last_status ? ` · ${STATUS_LABEL[f.last_status]}` : ''}`
