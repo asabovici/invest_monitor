@@ -89,3 +89,8 @@ def test_validation(client, headers):
 def test_refresh_is_rate_limited():
     assert rl._is_limited("/fund-holdings/refresh")
     assert not rl._is_limited("/fund-holdings")
+
+
+def test_refresh_caps_ticker_list(client, headers):
+    r = client.post("/fund-holdings/refresh", json={"tickers": [f"T{i}" for i in range(101)]}, headers=headers)
+    assert r.status_code == 422

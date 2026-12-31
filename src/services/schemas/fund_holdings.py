@@ -43,7 +43,7 @@ class FundHoldingsList(BaseModel):
 
 
 class RefreshRequest(BaseModel):
-    tickers: list[Ticker] | None = None
+    tickers: list[Ticker] | None = Field(None, max_length=100)
 
 
 class RefreshResult(BaseModel):

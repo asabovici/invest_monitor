@@ -86,9 +86,10 @@ def list_funds(data_dir: str) -> FundHoldingsList:
     )
 
 
-def _fund_ticker(db, ticker: str) -> str:
+def _fund_ticker(db, ticker: str, assets: pd.DataFrame | None = None) -> str:
     """The stored spelling of a fund ticker. Raises "not found" (unknown) or a 400 (not a fund)."""
-    assets = _assets(db)
+    if assets is None:
+        assets = _assets(db)
     stored = stored_ticker(set(assets.index), ticker)
     if stored not in assets.index:
         raise ValueError(f"Asset '{ticker}' not found.")
@@ -100,7 +101,11 @@ def _fund_ticker(db, ticker: str) -> str:
 def refresh(data_dir: str, tickers: list[str] | None = None, client: Any = None) -> RefreshResult:
     """Fetch the latest N-PORT snapshot for ``tickers`` (default: every held fund)."""
     db = _get_db(data_dir)
-    names = None if tickers is None else [_fund_ticker(db, t) for t in tickers]
+    if tickers is None:
+        names = None
+    else:
+        assets = _assets(db)
+        names = list(dict.fromkeys(_fund_ticker(db, t, assets) for t in tickers))
     result = refresh_fund_holdings(db, client or EdgarClient(), names)
     return RefreshResult(
         refreshed=result["refreshed"], unchanged=result["unchanged"], not_found=result["not_found"],

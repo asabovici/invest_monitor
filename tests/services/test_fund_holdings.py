@@ -170,3 +170,9 @@ def test_delete_snapshot(d):
     assert svc.list_funds(d).funds[0].snapshots == []
     with pytest.raises(ValueError, match="does not exist"):
         svc.delete_snapshot(d, "VTI", "2026-09-30", "edgar")
+
+
+def test_refresh_dedupes_case_variants(d):
+    client = FakeClient()
+    res = svc.refresh(d, ["voo", "VOO"], client=client)
+    assert client.calls == ["VOO"] and res.not_found == ["VOO"]
