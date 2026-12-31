@@ -110,8 +110,7 @@ def test_refresh_while_another_runs_is_400(client, headers, monkeypatch):
 
 
 def test_put_symbol_contract(client, headers):
-    csv = CSV.replace(",Equity,", ",Stock,")
-    client.post("/fund-holdings/VTI/csv", json={"as_of_date": "2026-09-30", "csv_text": csv}, headers=headers)
+    client.post("/fund-holdings/VTI/csv", json={"as_of_date": "2026-09-30", "csv_text": CSV}, headers=headers)
     r = client.put("/fund-holdings/underlyings/TICKER:AAPL/symbol", json={"symbol": "7203.T"}, headers=headers)
     assert r.status_code == 200 and r.json()["symbol"] == "7203.T" and r.json()["symbol_source"] == "manual"
     r = client.put("/fund-holdings/underlyings/TICKER%3AMSFT/symbol", json={"symbol": "msft"}, headers=headers)
@@ -120,3 +119,11 @@ def test_put_symbol_contract(client, headers):
     assert client.put("/fund-holdings/underlyings/TICKER:AAPL/symbol", json={"symbol": "a b"},
                       headers=headers).status_code == 400
     assert client.get("/fund-holdings", headers=headers).json()["underlyings"]["total"] == 2
+
+
+def test_put_symbol_400_while_locked(client, headers):
+    from src.data.underlyings import underlyings_lock
+    client.post("/fund-holdings/VTI/csv", json={"as_of_date": "2026-09-30", "csv_text": CSV}, headers=headers)
+    with underlyings_lock(_get_db(headers["X-Data-Dir"])):
+        r = client.put("/fund-holdings/underlyings/TICKER:AAPL/symbol", json={"symbol": "X"}, headers=headers)
+    assert r.status_code == 400 and "already being updated" in r.text

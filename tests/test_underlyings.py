@@ -265,3 +265,15 @@ def test_unparseable_mapped_at_is_stale(mdb):
     df.loc[df["key"] == "JP0000000002", "mapped_at"] = "garbage"
     mdb.save_underlyings(df)
     assert map_symbols(mdb, FakeFigi(), NOW)["unmapped"] == 1
+
+
+def test_sync_accepts_equity_asset_type_without_category(tmp_path):
+    from src.data.underlyings import sync_underlyings
+    from src.database.database import Database
+    db = Database(str(tmp_path))
+    df = pd.DataFrame([{"holding_ticker": "AAPL", "holding_name": "Apple", "weight": 1.0, "sector": "",
+                        "asset_type": "Equity", "asset_category": None, "issuer_category": None,
+                        "isin": None, "cusip": None}])
+    db.save_fund_holdings("VTI", "2026-09-30", df, source="csv")
+    sync_underlyings(db)
+    assert list(db.get_underlyings()["key"]) == ["TICKER:AAPL"]

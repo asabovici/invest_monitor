@@ -211,8 +211,7 @@ def test_priced_pct_and_row_fields(d):
 
 
 def test_upload_csv_syncs_underlyings(d):
-    csv = ISHARES.replace(",Equity,", ",Stock,")  # sync keeps only Stock/ETF rows when no asset_category
-    svc.upload_csv(d, "VTI", UploadHoldingsRequest(as_of_date=dt.date(2026, 9, 30), csv_text=csv))
+    svc.upload_csv(d, "VTI", UploadHoldingsRequest(as_of_date=dt.date(2026, 9, 30), csv_text=ISHARES))
     keys = set(_get_db(d).get_underlyings()["key"])
     assert {"TICKER:AAPL", "TICKER:MSFT"} <= keys
 
@@ -234,3 +233,28 @@ def test_set_symbol_sets_and_clears(d):
     assert row.symbol is None and row.symbol_source != "manual"
     with pytest.raises(ValueError, match="not found"):
         svc.set_symbol(d, "NOPE", "X")
+
+
+def test_refresh_syncs_underlyings(d):
+    snap = _snap("f1", [{"holding_ticker": "AAPL", "weight": 1.0, "isin": "US0378331005"}])
+    svc.refresh(d, ["VTI"], FakeClient({"VTI": snap}))
+    assert "US0378331005" in set(_get_db(d).get_underlyings()["key"])
+
+
+def test_sync_failure_does_not_fail_upload(d, monkeypatch):
+    def boom(db):
+        raise RuntimeError("boom")
+    monkeypatch.setattr(svc, "sync_underlyings", boom)
+    st = svc.upload_csv(d, "VTI", UploadHoldingsRequest(as_of_date=dt.date(2026, 9, 30), csv_text=ISHARES))
+    assert st.in_use is not None
+
+
+def test_priced_pct_zero_weight_and_null_keys(d):
+    rows = [{"holding_ticker": None, "holding_name": "no id", "weight": 0.6},
+            {"holding_ticker": None, "holding_name": "neg", "weight": -0.1, "isin": "US0000000001"}]
+    _get_db(d).save_fund_holdings("VTI", "2026-09-30", _rows(rows), source="edgar", filing_id="f")
+    _seed_underlyings(d, {"US0000000001": ("AAA", "openfigi", 40)})
+    assert svc.list_funds(d).funds[0].priced_pct == 0.0
+    _get_db(d).save_fund_holdings("VTI", "2026-09-30", _rows([{"weight": -0.1, "isin": "US0000000001"}]),
+                                  source="edgar", filing_id="f")
+    assert svc.list_funds(d).funds[0].priced_pct == 0.0

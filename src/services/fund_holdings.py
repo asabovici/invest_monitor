@@ -6,6 +6,7 @@ without ``EDGAR_IDENTITY``.
 
 from __future__ import annotations
 
+import logging
 import os
 from typing import Any
 
@@ -15,7 +16,7 @@ from src.data.edgar import EdgarClient
 from src.data.fund_holdings_refresh import ambiguous_identifiers, held_funds, refresh_fund_holdings
 from src.data.ingestion import Ingester
 from src.data.underlyings import (
-    LOCK_MESSAGE, coverage, priced_keys, set_manual_symbol, sync_underlyings, underlying_key, underlyings_lock,
+    UnderlyingsBusy, coverage, priced_keys, set_manual_symbol, sync_underlyings, underlying_key, underlyings_lock,
 )
 from src.identifiers import clean_identifier
 from src.services._db import _get_db
@@ -35,6 +36,7 @@ from src.services.tickers import stored_ticker
 
 _FUND_TYPES = {"ETF", "Fund"}
 _MAX_LIMIT = 500
+logger = logging.getLogger(__name__)
 
 
 def _text(value) -> str | None:
@@ -61,14 +63,14 @@ def _priced_share(df: pd.DataFrame, priced: set[str]) -> float | None:
     df = df[df["weight"] > 0]
     total = float(df["weight"].sum())
     if total <= 0:
-        return None
+        return 0.0
     keys = [underlying_key(r["isin"], r["cusip"], r["holding_ticker"]) for _, r in df.iterrows()]
     hit = sum(float(w) for k, w in zip(keys, df["weight"]) if k in priced)
     return hit / total
 
 
 def _status(ticker: str, assets: pd.DataFrame, snaps: pd.DataFrame, refreshes: pd.DataFrame,
-            db=None, priced: set[str] | None = None) -> FundStatus:
+            db, priced: set[str]) -> FundStatus:
     asset = assets.loc[ticker] if ticker in assets.index else None
     infos = _snapshot_infos(snaps[snaps["fund_ticker"] == ticker])
     last = refreshes[refreshes["fund_ticker"] == ticker]
@@ -82,8 +84,8 @@ def _status(ticker: str, assets: pd.DataFrame, snaps: pd.DataFrame, refreshes: p
         last_tried_at=_text(last.iloc[0]["last_tried_at"]) if not last.empty else None,
         last_status=_text(last.iloc[0]["status"]) if not last.empty else None,
         last_message=_text(last.iloc[0]["message"]) if not last.empty else None,
-        priced_pct=None if infos == [] or db is None else _priced_share(
-            db.get_fund_holdings(ticker, infos[0].as_of_date, sources=(infos[0].source,)), priced or set()),
+        priced_pct=None if not infos else _priced_share(
+            db.get_fund_holdings(ticker, infos[0].as_of_date, sources=(infos[0].source,)), priced),
     )
 
 
@@ -98,7 +100,7 @@ def list_funds(data_dir: str) -> FundHoldingsList:
     assets, snaps, refreshes = _assets(db), db.list_fund_holdings_snapshots(), db.get_holdings_refresh()
     tickers = sorted(set(held_funds(db)) | set(snaps["fund_ticker"]))
     priced = priced_keys(db)
-    cov = coverage(db)
+    cov = coverage(db, priced)
     tried = db.get_underlyings()["prices_tried_at"].dropna()
     return FundHoldingsList(
         funds=[_status(t, assets, snaps, refreshes, db, priced) for t in tickers],
@@ -125,9 +127,10 @@ def _sync_quietly(db) -> None:
     try:
         with underlyings_lock(db):
             sync_underlyings(db)
-    except ValueError as e:
-        if str(e) != LOCK_MESSAGE:
-            raise
+    except UnderlyingsBusy:
+        pass
+    except Exception:  # the snapshot is already stored; the next job run resyncs
+        logger.exception("Syncing underlyings after storing holdings failed")
 
 
 def refresh(data_dir: str, tickers: list[str] | None = None, client: Any = None) -> RefreshResult:

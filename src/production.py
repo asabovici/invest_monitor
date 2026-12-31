@@ -72,14 +72,12 @@ def _refresh_fund_holdings_job(db: Database) -> dict:
 def _update_underlyings_note(db: Database) -> Any:
     from src.data.openfigi import OpenFigiClient
     from src.data.underlying_prices import YFinancePriceSource
-    from src.data.underlyings import update_underlyings
+    from src.data.underlyings import UnderlyingsBusy, update_underlyings
 
     try:
         return update_underlyings(db, OpenFigiClient(), YFinancePriceSource(), minutes=30)
-    except ValueError as exc:
-        if "already being updated" in str(exc):
-            return "skipped: already running"
-        return f"failed: {exc}"
+    except UnderlyingsBusy:
+        return "skipped: already running"
     except Exception as exc:  # the holdings refresh already succeeded; do not lose it
         return f"failed: {exc}"
 

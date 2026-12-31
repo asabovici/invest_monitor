@@ -30,6 +30,10 @@ _KEEP_SOURCES = {"manual", "openfigi", "holding"}
 _SYMBOL_RE = re.compile(r"^[A-Z0-9.\-=^]{1,24}$")
 
 
+class UnderlyingsBusy(ValueError):
+    """Another symbol/price update holds the lock."""
+
+
 def _clean(v):
     if v is None:
         return None
@@ -60,7 +64,7 @@ def _qualifies(r) -> bool:
     if cat is not None:
         if cat not in _EQUITY_CATEGORIES:
             return False
-    elif _clean(r.get("asset_type")) not in ("Stock", "ETF"):
+    elif str(_clean(r.get("asset_type")) or "").lower() not in ("stock", "etf", "equity"):
         return False
     if _clean(r.get("is_derivative")) in (True, "True", "true", 1):
         return False
@@ -209,10 +213,12 @@ def priced_keys(db: Database) -> set[str]:
     return set(df.loc[mapped & (counts >= MIN_PRICES), "key"])
 
 
-def coverage(db: Database) -> dict:
+def coverage(db: Database, priced: set[str] | None = None) -> dict:
     df = db.get_underlyings()
     mapped = df["symbol"].notna() & (df["symbol"] != "")
-    return {"total": int(len(df)), "mapped": int(mapped.sum()), "priced": len(priced_keys(db))}
+    if priced is None:
+        priced = priced_keys(db)
+    return {"total": int(len(df)), "mapped": int(mapped.sum()), "priced": len(priced)}
 
 
 @contextmanager
@@ -224,7 +230,7 @@ def underlyings_lock(db: Database) -> Iterator[None]:
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            raise ValueError(LOCK_MESSAGE) from None
+            raise UnderlyingsBusy(LOCK_MESSAGE) from None
         yield
     finally:
         os.close(fd)  # closing releases the flock
