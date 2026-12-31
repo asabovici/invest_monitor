@@ -30,6 +30,9 @@ from src.data.symbols import (
         ("KQ", "35720", "035720.KQ"),
         ("US", " aapl ", "AAPL"),
         ("LN", "BT A", "BT-A.L"),
+        ("TT (Taiwan Stock Exchange)", "2330", "2330.TW"),
+        ("TT (Taipei Stock Exchange)", "3443", "3443.TWO"),
+        ("KK", "NBK", "NBK.KW"),
         ("XX", "ABC", None),
         ("HK", "00700", "0700.HK"),
         ("HK", "0", "0000.HK"),
@@ -109,6 +112,19 @@ def test_nestle():
     ] + NOISE
     best = choose_listing(rows, "CH0038863350", "CHF")
     assert yf_symbol(best["exchCode"], best["ticker"]) == "NESN.SW"
+
+
+def test_taiwan_long_exchange_names():
+    rows = [_row("TT (Taiwan Stock Exchange)", "3443"), _row("UV", "3443")] + NOISE
+    best = choose_listing(rows, "TW0003443008", "TWD")
+    assert yf_symbol(best["exchCode"], best["ticker"]) == "3443.TW"
+    assert currency_of("3443.TWO") == "TWD"
+
+
+def test_kuwait():
+    best = choose_listing([_row("KK", "NBK"), _row("XL", "NBK")] + NOISE, "KW0EQ0100010", None)
+    assert yf_symbol(best["exchCode"], best["ticker"]) == "NBK.KW"
+    assert currency_of("NBK.KW") == "KWD"
 
 
 def test_tencent():

@@ -41,6 +41,10 @@ EXCHANGES: dict[str, tuple[str, str]] = {
     "KS": (".KS", "KRW"),
     "KQ": (".KQ", "KRW"),
     "TT": (".TW", "TWD"),
+    # OpenFIGI answers these long names for Taiwanese listings (live check, plan 2h-b)
+    "TT (Taiwan Stock Exchange)": (".TW", "TWD"),
+    "TT (Taipei Stock Exchange)": (".TWO", "TWD"),
+    "KK": (".KW", "KWD"),
     "CG": (".SS", "CNY"),
     "CS": (".SZ", "CNY"),
     "CH": (".SS", "CNY"),  # by code: .SS or .SZ, see yf_symbol
@@ -90,7 +94,8 @@ PRIMARY_BY_COUNTRY: dict[str, list[str]] = {
     "HU": ["HB"],
     "CZ": ["CK"],
     "KR": ["KS", "KQ"],
-    "TW": ["TT"],
+    "TW": ["TT", "TT (Taiwan Stock Exchange)", "TT (Taipei Stock Exchange)"],
+    "KW": ["KK"],
     "CN": ["CG", "CS", "CH", "HK"],
     "IN": ["IN", "IS", "IB"],
     "ID": ["IJ"],
@@ -109,7 +114,7 @@ PRIMARY_BY_COUNTRY: dict[str, list[str]] = {
 }
 
 FALLBACK_ORDER: list[str] = [
-    "HK", "LN", "JP", "CT", "AU", "FP", "NA", "GY", "SW", "KS", "TT", "US",
+    "HK", "LN", "JP", "CT", "AU", "FP", "NA", "GY", "SW", "KS", "TT", "TT (Taiwan Stock Exchange)", "TT (Taipei Stock Exchange)", "US",
 ]  # fmt: skip
 
 _SUFFIX_CURRENCY: dict[str, str] = {

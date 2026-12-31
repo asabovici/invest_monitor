@@ -437,6 +437,7 @@ The **⚙️ Production** view (and `invest-monitor production` CLI group) wraps
 | `refresh_attribution` | 24 h | `AttributionEngine.refresh_all()` — incremental refresh of `daily_*.parquet` (uses v2 trade replay where available). |
 | `refresh_sector_betas` | 7 d | 20-year SPDR sector ETF fetch + `save_sector_betas` — keeps the implied-shock matrix current. |
 | `refresh_fund_profiles` | 7 d | For every held ETF/Fund: `Collector.fetch_fund_profile` → `save_fund_profile`. |
+| `collect_underlying_prices` | 24 h | Maps fund holdings to exchange symbols (OpenFIGI) and collects their prices and FX rates; 30-minute budget, resumes where it stopped. |
 
 Each job runs inside a try/except. Exceptions are captured into `production_runs.error_message` + a 4-frame traceback in `details`, and the job's `last_status` flips to `error` so it lights up in the dashboard's **🚨 Issues** tab.
 

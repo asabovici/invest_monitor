@@ -66,7 +66,7 @@ snapshots stack — useful for the Lookthrough tab's history view.
 
 ## Underlying symbols and prices
 
-- `symbols.py` — pure helpers that turn OpenFIGI listings into yfinance symbols (`choose_listing`, `yf_symbol`, `currency_of`, `us_symbol`).
+- `symbols.py` — pure helpers that turn OpenFIGI listings into yfinance symbols (`choose_listing`, `yf_symbol`, `currency_of`, `us_symbol`). `EXCHANGES` includes OpenFIGI's long Taiwan names (`TT (Taiwan Stock Exchange)`, `TT (Taipei Stock Exchange)`) and `KK` (Kuwait).
 - `openfigi.py` — `OpenFigiClient`, batched ISIN/CUSIP to listing lookups; optional `OPENFIGI_API_KEY`; raises `RateLimited` on 429.
 - `underlyings.py` — the underlyings table: `sync_underlyings`, `map_symbols`, `coverage`, `underlyings_lock`, and `update_underlyings` (sync, map and price under one lock and deadline).
 - `underlying_prices.py` — `YFinancePriceSource` and `collect_underlying_prices`: resumable batched price and FX downloads for mapped underlyings.
