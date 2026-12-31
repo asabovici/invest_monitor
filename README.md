@@ -437,8 +437,13 @@ The **⚙️ Production** view (and `invest-monitor production` CLI group) wraps
 | `refresh_attribution` | 24 h | `AttributionEngine.refresh_all()` — incremental refresh of `daily_*.parquet` (uses v2 trade replay where available). |
 | `refresh_sector_betas` | 7 d | 20-year SPDR sector ETF fetch + `save_sector_betas` — keeps the implied-shock matrix current. |
 | `refresh_fund_profiles` | 7 d | For every held ETF/Fund: `Collector.fetch_fund_profile` → `save_fund_profile`. |
+| `collect_underlying_prices` | 24 h | Maps fund holdings to exchange symbols (OpenFIGI) and collects their prices and FX rates; 30-minute budget, resumes where it stopped. |
 
 Each job runs inside a try/except. Exceptions are captured into `production_runs.error_message` + a 4-frame traceback in `details`, and the job's `last_status` flips to `error` so it lights up in the dashboard's **🚨 Issues** tab.
+
+### Underlying symbols and prices
+
+The `collect_underlying_prices` job runs every 2 hours with a 30-minute budget (and after each `refresh_fund_holdings`): it maps fund holdings to exchange symbols through OpenFIGI and collects their prices and FX rates, largest exposure first, resuming where it stopped. The first fill takes several hours because Yahoo rate limits the downloads; `invest-monitor underlyings update` keeps going until it is done, waiting 25 minutes whenever it is rate limited (Ctrl-C stops it and keeps the progress; `--minutes N` makes one bounded run instead, `invest-monitor underlyings status` shows coverage). Setting `OPENFIGI_API_KEY` in `.env` makes the mapping faster.
 
 ### How to wire automation
 

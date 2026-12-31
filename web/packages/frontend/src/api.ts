@@ -719,12 +719,29 @@ export interface FundStatus {
   last_tried_at: string | null
   last_status: 'ok' | 'unchanged' | 'not_found' | 'error' | null
   last_message: string | null
+  /** A fraction (0-1) of the in-use snapshot's weight that has prices; null when unknown. */
+  priced_pct: number | null
 }
 export interface AmbiguousIdentifier { ticker: string; isins: string[] }
 export interface FundHoldingsList {
   funds: FundStatus[]
   ambiguous: AmbiguousIdentifier[]
   identity_set: boolean
+  underlyings: UnderlyingCoverage
+}
+export interface UnderlyingCoverage {
+  total: number
+  mapped: number
+  priced: number
+  last_priced_at: string | null
+}
+export interface UnderlyingRow {
+  key: string
+  symbol: string | null
+  symbol_source: string | null
+  currency: string | null
+  price_status: string | null
+  price_count: number
 }
 export interface RefreshResult {
   refreshed: string[]
@@ -749,6 +766,11 @@ export interface HoldingRow {
   coupon: number | null
   payoff: string | null
   sector: string | null
+  underlying_key: string | null
+  symbol: string | null
+  /** holding | openfigi | manual | direct | none | pending */
+  symbol_source: string | null
+  priced: boolean
 }
 export interface HoldingsPage {
   fund_ticker: string
@@ -787,3 +809,8 @@ export const deleteFundHoldingsSnapshot = (
 ) => del<void>(
   `/fund-holdings/${seg(ticker)}/snapshots/${seg(asOf)}${qs({ source })}`, dataDir,
 )
+
+/** `null` clears a manual symbol. */
+export const setUnderlyingSymbol = async (
+  key: string, symbol: string | null, dataDir?: string,
+) => put<UnderlyingRow>(`/fund-holdings/underlyings/${seg(key)}/symbol`, { symbol }, dataDir)

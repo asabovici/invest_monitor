@@ -15,6 +15,8 @@ from src.services.schemas.fund_holdings import (
     HoldingsSource,
     RefreshRequest,
     RefreshResult,
+    SymbolRequest,
+    UnderlyingRow,
     UploadHoldingsRequest,
 )
 
@@ -33,6 +35,12 @@ def list_funds(data_dir: DataDir) -> FundHoldingsList:
 def refresh(body: RefreshRequest, data_dir: DataDir) -> RefreshResult:
     """Fetch the latest SEC N-PORT holdings. 400 without EDGAR_IDENTITY."""
     return service.refresh(data_dir, body.tickers)
+
+
+@router.put("/underlyings/{key:path}/symbol", response_model=UnderlyingRow)
+def set_symbol(key: str, body: SymbolRequest, data_dir: DataDir) -> UnderlyingRow:
+    """Set or clear (blank) the manual symbol of an underlying; 404 unknown key, 400 bad symbol."""
+    return service.set_symbol(data_dir, key, body.symbol)
 
 
 @router.post("/{ticker}/csv", response_model=FundStatus, status_code=status.HTTP_201_CREATED)

@@ -327,3 +327,66 @@ def test_atomic_parquet_write_keeps_default_file_mode(tmp_path):
     atomic = tmp_path / "atomic.parquet"
     _write_parquet_atomic(pd.DataFrame({"a": [1]}), str(atomic))
     assert os.stat(atomic).st_mode & 0o777 == os.stat(plain).st_mode & 0o777
+
+
+def test_underlying_files_created_with_columns(tmp_path):
+    from src.database.database import UNDERLYING_COLUMNS, UNDERLYING_PRICE_COLUMNS
+    Database(str(tmp_path))
+    assert list(pd.read_parquet(tmp_path / "underlyings.parquet").columns) == UNDERLYING_COLUMNS
+    assert list(pd.read_parquet(tmp_path / "underlying_prices.parquet").columns) == UNDERLYING_PRICE_COLUMNS
+
+
+def test_upsert_underlying_prices_keeps_last(tmp_path):
+    d = Database(str(tmp_path))
+    d.upsert_underlying_prices(pd.DataFrame({"symbol": ["A", "A"], "date": ["2026-01-02"] * 2, "close": [1.0, 2.0]}))
+    d.upsert_underlying_prices(pd.DataFrame({"symbol": ["A", "B"], "date": ["2026-01-02", "2026-01-02"], "close": [3.0, 9.0]}))
+    wide = d.get_underlying_prices(["A"])
+    assert list(wide.columns) == ["A"] and wide["A"].iloc[0] == 3.0 and wide.index.name == "date"
+    stats = d.underlying_price_stats().set_index("symbol")
+    assert stats.loc["A", "count"] == 1 and len(stats) == 2
+
+
+def test_get_underlying_prices_reads_direct_ticker_file(tmp_path):
+    d = Database(str(tmp_path))
+    d.add_asset(Asset(ticker="BABA", name="Ali", asset_type=AssetType.STOCK))
+    idx = pd.date_range("2026-01-01", periods=3)
+    d.save_prices("BABA", pd.DataFrame({"Close": [1.0, 2.0, 3.0]}, index=idx))
+    d.upsert_underlying_prices(pd.DataFrame({"symbol": ["X"], "date": ["2026-01-01"], "close": [5.0]}))
+    wide = d.get_underlying_prices(["BABA", "X", "NOPE"])
+    assert set(wide.columns) == {"BABA", "X"}
+    assert len(wide["BABA"].dropna()) == 3
+
+
+def test_save_underlyings_leaves_no_tmp_files(tmp_path):
+    d = Database(str(tmp_path))
+    d.save_underlyings(pd.DataFrame({"key": ["K"], "symbol": ["AAPL"], "extra": [1]}))
+    got = d.get_underlyings()
+    assert list(got.columns)[0] == "key" and "extra" not in got.columns and got["price_count"].iloc[0] == 0
+    assert not [f for f in os.listdir(tmp_path) if f.startswith(".tmp-")]
+
+
+def test_init_reads_only_the_schema_of_complete_files(tmp_path, monkeypatch):
+    """M3: reopening a store with every column present never reads a whole table (underlying prices grow large)."""
+    from src.database import database as dbmod
+
+    d = dbmod.Database(str(tmp_path))
+    d.upsert_underlying_prices(pd.DataFrame({"symbol": ["A"], "date": [pd.Timestamp("2026-01-02")], "close": [1.0]}))
+    read = []
+    real = pd.read_parquet
+    monkeypatch.setattr(dbmod.pd, "read_parquet", lambda p, *a, **k: read.append(p) or real(p, *a, **k))
+    dbmod.Database(str(tmp_path))
+    assert read == []
+
+
+def test_init_backfills_missing_column_atomically(tmp_path, monkeypatch):
+    from src.database import database as dbmod
+
+    dbmod.Database(str(tmp_path))
+    path = tmp_path / "underlyings.parquet"
+    pd.DataFrame({"key": ["k"]}).to_parquet(path, index=False)
+    writes = []
+    real = dbmod._write_parquet_atomic
+    monkeypatch.setattr(dbmod, "_write_parquet_atomic", lambda df, p: writes.append(p) or real(df, p))
+    d = dbmod.Database(str(tmp_path))
+    assert str(path) in writes and list(d.get_underlyings()["key"]) == ["k"]
+    assert "price_status" in pd.read_parquet(path).columns

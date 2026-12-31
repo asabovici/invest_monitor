@@ -43,7 +43,7 @@ def test_list_shape(client, headers):
     r = client.get("/fund-holdings", headers=headers)
     assert r.status_code == 200
     body = r.json()
-    assert set(body) == {"funds", "ambiguous", "identity_set"}
+    assert set(body) == {"funds", "ambiguous", "identity_set", "underlyings"}
     assert body["funds"][0]["ticker"] == "VTI" and body["funds"][0]["in_use"] is None
 
 
@@ -107,3 +107,23 @@ def test_refresh_while_another_runs_is_400(client, headers, monkeypatch):
     finally:
         os.close(fd)
     assert r.status_code == 400 and "already running" in r.text
+
+
+def test_put_symbol_contract(client, headers):
+    client.post("/fund-holdings/VTI/csv", json={"as_of_date": "2026-09-30", "csv_text": CSV}, headers=headers)
+    r = client.put("/fund-holdings/underlyings/TICKER:AAPL/symbol", json={"symbol": "7203.T"}, headers=headers)
+    assert r.status_code == 200 and r.json()["symbol"] == "7203.T" and r.json()["symbol_source"] == "manual"
+    r = client.put("/fund-holdings/underlyings/TICKER%3AMSFT/symbol", json={"symbol": "msft"}, headers=headers)
+    assert r.status_code == 200 and r.json()["key"] == "TICKER:MSFT"
+    assert client.put("/fund-holdings/underlyings/NOPE/symbol", json={"symbol": "X"}, headers=headers).status_code == 404
+    assert client.put("/fund-holdings/underlyings/TICKER:AAPL/symbol", json={"symbol": "a b"},
+                      headers=headers).status_code == 400
+    assert client.get("/fund-holdings", headers=headers).json()["underlyings"]["total"] == 2
+
+
+def test_put_symbol_400_while_locked(client, headers):
+    from src.data.underlyings import underlyings_lock
+    client.post("/fund-holdings/VTI/csv", json={"as_of_date": "2026-09-30", "csv_text": CSV}, headers=headers)
+    with underlyings_lock(_get_db(headers["X-Data-Dir"])):
+        r = client.put("/fund-holdings/underlyings/TICKER:AAPL/symbol", json={"symbol": "X"}, headers=headers)
+    assert r.status_code == 400 and "already being updated" in r.text

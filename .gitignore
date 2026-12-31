@@ -11,5 +11,7 @@ agent_summaries.json
 # Local artifacts that must not be committed
 data*/audit_log.jsonl
 data*/.backups/
+data*/.underlyings.lock
+data*/.fund_holdings_refresh.lock
 frontend/node_modules/
 frontend/dist/

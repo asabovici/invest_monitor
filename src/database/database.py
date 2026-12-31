@@ -1,6 +1,8 @@
 import os
 import tempfile
 import pandas as pd
+import pyarrow as pa
+import pyarrow.parquet as pq
 import duckdb
 from typing import List, Optional
 from src.models import Asset, AssetType, Constituent, Position, Portfolio
@@ -28,6 +30,14 @@ PRODUCTION_JOBS_FILE          = "production_jobs.parquet"
 PRODUCTION_RUNS_FILE          = "production_runs.parquet"
 GROUPS_FILE                   = "groups.parquet"
 PORTFOLIO_GROUPS_FILE         = "portfolio_groups.parquet"
+UNDERLYINGS_FILE = "underlyings.parquet"
+UNDERLYING_PRICES_FILE = "underlying_prices.parquet"
+UNDERLYING_COLUMNS = [
+    "key", "isin", "cusip", "ticker", "name", "country", "holding_currency",
+    "symbol", "currency", "exch_code", "symbol_source", "mapped_at",
+    "price_status", "first_price_date", "last_price_date", "price_count", "prices_tried_at",
+]
+UNDERLYING_PRICE_COLUMNS = ["symbol", "date", "close"]
 PRICES_DIR = "prices"
 
 
@@ -63,7 +73,12 @@ class Database:
     def _init_store(self):
         os.makedirs(os.path.join(self.data_dir, PRICES_DIR), exist_ok=True)
 
+        if not os.path.exists(self._underlying_prices_path()):
+            _write_parquet_atomic(self._empty_underlying_prices(), self._underlying_prices_path())
+
         defaults = {
+            self._underlyings_path(): UNDERLYING_COLUMNS,
+            self._underlying_prices_path(): UNDERLYING_PRICE_COLUMNS,
             self._assets_path(): ["ticker", "name", "asset_type", "currency", "sector", "income_rate", "payment_frequency", "cusip", "isin", "edgar_id"],
             self._constituents_path(): ["parent_ticker", "constituent_ticker", "weight"],
             self._portfolios_path(): ["name", "created_at"],
@@ -97,15 +112,18 @@ class Database:
         }
         for path, columns in defaults.items():
             if not os.path.exists(path):
-                pd.DataFrame(columns=columns).to_parquet(path, index=False)
-            else:
-                # Backfill any newly-added columns on existing parquet files.
-                df = pd.read_parquet(path)
-                missing_cols = [c for c in columns if c not in df.columns]
-                if missing_cols:
-                    for c in missing_cols:
-                        df[c] = self._MIGRATION_DEFAULTS.get(c, None)
-                    df.to_parquet(path, index=False)
+                _write_parquet_atomic(pd.DataFrame(columns=columns), path)
+                continue
+            # Backfill any newly-added columns on existing parquet files; the schema alone says
+            # whether any is missing, so a large file is read whole only when it needs a backfill.
+            present = set(pq.read_schema(path).names)
+            if all(c in present for c in columns):
+                continue
+            df = pd.read_parquet(path)
+            for c in columns:
+                if c not in df.columns:
+                    df[c] = self._MIGRATION_DEFAULTS.get(c, None)
+            _write_parquet_atomic(df, path)
 
     # ── Paths ──────────────────────────────────────────────────────────────────
 
@@ -156,6 +174,12 @@ class Database:
 
     def _portfolio_groups_path(self) -> str:
         return os.path.join(self.data_dir, PORTFOLIO_GROUPS_FILE)
+
+    def _underlyings_path(self) -> str:
+        return os.path.join(self.data_dir, UNDERLYINGS_FILE)
+
+    def _underlying_prices_path(self) -> str:
+        return os.path.join(self.data_dir, UNDERLYING_PRICES_FILE)
 
     def _prices_path(self, ticker: str) -> str:
         return os.path.join(self.data_dir, PRICES_DIR, f"{ticker}.parquet")
@@ -715,6 +739,112 @@ class Database:
 
     def get_holdings_refresh(self) -> pd.DataFrame:
         return pd.read_parquet(self._fund_holdings_refresh_path())
+
+    # ── Underlyings (equities held inside funds) ──────────────────────────────
+
+    @staticmethod
+    def _empty_underlying_prices() -> pd.DataFrame:
+        return pd.DataFrame({
+            "symbol": pd.Series(dtype="string"),
+            "date": pd.Series(dtype="datetime64[ns]"),
+            "close": pd.Series(dtype=float),
+        })
+
+    def get_underlyings(self) -> pd.DataFrame:
+        df = pd.read_parquet(self._underlyings_path())
+        for c in UNDERLYING_COLUMNS:
+            if c not in df.columns:
+                df[c] = None
+        df = df[UNDERLYING_COLUMNS].copy()
+        df["price_count"] = pd.to_numeric(df["price_count"], errors="coerce").fillna(0).astype(int)
+        return df
+
+    def save_underlyings(self, df: pd.DataFrame) -> None:
+        """Atomically replace the underlyings table, keeping only UNDERLYING_COLUMNS in order."""
+        out = df.copy()
+        for c in UNDERLYING_COLUMNS:
+            if c not in out.columns:
+                out[c] = None
+        out = out[UNDERLYING_COLUMNS].reset_index(drop=True)
+        counts = pd.to_numeric(out["price_count"], errors="coerce").fillna(0).astype(int)
+        out = out.astype(object).where(out.notna(), None)
+        out["price_count"] = counts
+        _write_parquet_atomic(out, self._underlyings_path())
+
+    def get_underlying_prices(self, symbols: List[str], start: Optional[str] = None) -> pd.DataFrame:
+        """Wide closes (DatetimeIndex 'date', one column per requested symbol with data).
+
+        A symbol that is a held asset's ticker with a prices/<T>.parquet file is read from that file.
+        """
+        symbols = list(dict.fromkeys(symbols))
+        if not symbols:
+            return pd.DataFrame()
+        held = set(self.get_all_assets()["ticker"])
+        frames = {}
+        rest = []
+        for sym in symbols:
+            path = self._prices_path(sym)
+            if sym in held and os.path.exists(path):
+                series = pd.read_parquet(path)["price"].dropna()
+                if not series.empty:
+                    frames[sym] = series
+            else:
+                rest.append(sym)
+        if rest:
+            try:
+                long = pd.read_parquet(self._underlying_prices_path(), filters=[("symbol", "in", rest)])
+            except (pa.ArrowTypeError, pa.ArrowInvalid):  # an old empty file has a null-typed symbol column
+                long = pd.read_parquet(self._underlying_prices_path())
+                long = long[long["symbol"].isin(rest)]
+            if not long.empty:
+                wide = long.pivot_table(index="date", columns="symbol", values="close", aggfunc="last")
+                for sym in wide.columns:
+                    frames[sym] = wide[sym].dropna()
+        if not frames:
+            return pd.DataFrame()
+        out = pd.DataFrame({s: frames[s] for s in symbols if s in frames}).sort_index()
+        out.index = pd.to_datetime(out.index)
+        out.index.name = "date"
+        if start:
+            out = out[out.index >= pd.Timestamp(start)]
+        return out
+
+    def upsert_underlying_prices(self, df_long: pd.DataFrame) -> None:
+        """Merge long rows (symbol, date, close) on (symbol, date), keeping the last value."""
+        new = df_long[UNDERLYING_PRICE_COLUMNS].copy()
+        new["date"] = pd.to_datetime(new["date"])
+        new["close"] = new["close"].astype(float)
+        existing = pd.read_parquet(self._underlying_prices_path())
+        existing["date"] = pd.to_datetime(existing["date"])
+        out = pd.concat([existing, new], ignore_index=True)
+        out = out.drop_duplicates(["symbol", "date"], keep="last")
+        out = out.sort_values(["symbol", "date"]).reset_index(drop=True)
+        _write_parquet_atomic(out, self._underlying_prices_path())
+
+    def rescale_underlying_prices(self, symbol: str, before_date, factor: float) -> int:
+        """Multiply ``symbol``'s stored closes dated before ``before_date`` by ``factor``; returns rows changed."""
+        df = pd.read_parquet(self._underlying_prices_path())
+        df["date"] = pd.to_datetime(df["date"])
+        mask = (df["symbol"] == symbol) & (df["date"] < pd.Timestamp(before_date))
+        n = int(mask.sum())
+        if n:
+            df.loc[mask, "close"] = df.loc[mask, "close"].astype(float) * float(factor)
+            _write_parquet_atomic(df, self._underlying_prices_path())
+        return n
+
+    def underlying_price_stats(self, symbols: Optional[List[str]] = None) -> pd.DataFrame:
+        if symbols is None:
+            df = pd.read_parquet(self._underlying_prices_path())
+        else:
+            try:
+                df = pd.read_parquet(self._underlying_prices_path(), filters=[("symbol", "in", list(symbols))])
+            except (pa.ArrowTypeError, pa.ArrowInvalid):  # an old empty file has a null-typed symbol column
+                df = pd.read_parquet(self._underlying_prices_path())
+                df = df[df["symbol"].isin(symbols)]
+        if df.empty:
+            return pd.DataFrame(columns=["symbol", "first", "last", "count"])
+        g = df.groupby("symbol")["date"]
+        return pd.DataFrame({"first": g.min(), "last": g.max(), "count": g.size()}).reset_index()
 
     # ── Fund profiles (asset class + sector weightings) ───────────────────────
 
