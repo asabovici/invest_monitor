@@ -133,6 +133,8 @@ cp .env.example .env
 export ANTHROPIC_API_KEY=sk-ant-...
 ```
 
+To fetch ETF and fund holdings from SEC EDGAR (the Fund holdings screen), add `EDGAR_IDENTITY="Your Name you@example.com"` to `.env`; the SEC requires a contact identity on every request.
+
 `.env` is gitignored. **Restart Streamlit / the CLI process after changing `.env`** — `load_dotenv()` runs at module import time and Streamlit's hot-reload doesn't re-execute module-level imports, so a fresh process is required.
 
 ## CLI Usage

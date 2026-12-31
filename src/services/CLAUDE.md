@@ -32,6 +32,7 @@ src/services/
 │                      # update-positions (PUT: positions only) / add / update / delete one position
 ├── names.py           # clean_name / fold: the rules for names that become URL segments (portfolios, groups)
 ├── assets.py          # security master: list / create / update one asset (no delete)
+├── fund_holdings.py   # ETF/fund holdings: list / refresh from SEC N-PORT (EDGAR_IDENTITY) / vendor CSV upload / paged holdings / delete snapshot; fills missing CUSIP/ISIN
 ├── tickers.py         # Ticker type, is_valid_ticker, stored_ticker (case-folded lookup), price_path
 ├── prices.py          # latest / history / collect (tickers list | portfolio | all)
 ├── reports.py         # risk / exposure / income / correlation / attribution + df helpers
@@ -73,7 +74,7 @@ exceptions to HTTP statuses **by phrase**. When you raise:
 
 | Phrase in the message | HTTP status |
 |---|---|
-| `"not found"` or `"does not exist"` | 404 |
+| `"not found"`, `"does not exist"` or `"do not exist"` | 404 |
 | `"already exists"` | 409 |
 | anything else | 400 |
 

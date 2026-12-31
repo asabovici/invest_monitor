@@ -3,6 +3,21 @@
 Rows come from the spec's "Screen inventory to deliver". Status after plan 2f
 (2026-12-29). `plan N` says which later plan owns the work.
 
+## Verified in plan 2h-a (identifiers, fund holdings)
+
+Run against **scratch copies** of `data/` and `data_demo/` (the API started from a temp working directory; the demo copy freshly seeded with the new code) in headless Chromium. The real `data/` and `data_demo/` were checksummed before and after and did not change.
+
+- Live fetch (`POST /fund-holdings/refresh {}`): 27 funds `refreshed` with as-of dates 2026-08-31 to 2026-10-31 (VTI, VOO and the rest; VCIT is not held in this dataset); GLDM and BASMX `not_found`; `filled_identifiers` BABA, BLK, GME, NIO. A second call: all 27 `unchanged`.
+- Security master: a bad ISIN check digit shows the server's message ("isin: Value error, ISIN US0378331004 has a wrong check digit"); a good one saves; clearing it saves.
+- EDGAR id input appears only on ETF and Fund rows.
+- Fund holdings under Demo lists DMND, EMRD, FRTS and GRNT with `csv` snapshots; DMND shows ACME and the ISIN-only row.
+- A vendor CSV uploaded for EMRD dated today becomes the snapshot in use; deleting it (second click) returns to the seeded snapshot.
+- API started with an empty `EDGAR_IDENTITY`: the identity card shows and every Refresh button is disabled.
+- API unreachable: the "Can't load fund holdings" card; no horizontal overflow at 400 px; no page errors in any run.
+- Live copy: Refresh all shows "0 updated, 27 unchanged, 2 not on EDGAR, 0 failed"; VTI's holdings page shows 3,534 total and searching "nvidia" finds NVDA; a double-click on Refresh sends one request; the ambiguous list renders (PRU: two ISINs).
+
+Known issue found: two overlapping `POST /fund-holdings/refresh` requests (a script was killed mid-request, then a second refresh started) left `fund_holdings_refresh.parquet` unreadable ("Couldn't deserialize thrift"); every later `GET /fund-holdings` was a 500 until the file was replaced. The UI sends one request at a time, but the API does not serialise refreshes or write the file atomically.
+
 ## Verified in plan 2 (Trades)
 
 Run in headless Chromium against a **scratch copy of the demo dataset** (the API
@@ -246,4 +261,4 @@ position to an empty portfolio shows it in the sidebar after a reload.
 | Positions tab (edit, delete, add) | 3039-3152 | `views/Positions.tsx` | ported, verified (plan 2b); **behaviour change:** `PUT /portfolios/{name}/positions` writes positions only, and an unknown ticker is a 400 (Streamlit's Save positions only sends known tickers, so it is unaffected) |
 | Security Master tab | 3153-3257 | `views/SecurityMaster.tsx` | ported, verified (plan 2b); no delete, as in Streamlit |
 | Trades tab (record, history) | 3258-3374 | `views/Trades.tsx` | ported, verified (plan 2); corrections still todo |
-| Look-through tab (holdings upload, profiles) | 3375-3655 | none | todo (plan 2; needs API) |
+| Look-through tab (holdings upload, profiles) | 3375-3655 | `views/FundHoldings.tsx` | partial (plan 2h-a): holdings from EDGAR N-PORT and vendor CSV on the Fund holdings screen; profiles refresh by job only (no manual fetch, view or delete: behaviour change); look-through on Exposure and Risk in plan 2h-c |

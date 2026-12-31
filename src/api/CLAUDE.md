@@ -47,7 +47,8 @@ the authoritative list. High-level groupings:
 | Prefix | What it covers |
 |---|---|
 | `/portfolios` | List / detail, create / delete (delete also removes the portfolio's trades, group memberships and daily metrics; irreversible) / load-csv / update-positions, per-position `POST {name}/positions` (add, blends cost), `PATCH` and `DELETE {name}/positions/{ticker}`, plus convenience `{name}/groups` and `{name}/trades` reads |
-| `/assets` | Security master: list, add (`POST`), edit one asset (`PATCH {ticker}`); no delete |
+| `/assets` | Security master: list, add (`POST`), edit one asset (`PATCH {ticker}`); no delete. Assets carry `cusip`, `isin` (check digit validated) and `edgar_id` (ETF/Fund only) |
+| `/fund-holdings` | ETF/fund holdings: list funds with the snapshot in use; `POST /refresh` (JSON body `{tickers?}`, at most 100, rate-limited, 400 without `EDGAR_IDENTITY`) pulls the latest SEC N-PORT; CSV upload of a vendor snapshot; paged holdings of a snapshot; delete a snapshot |
 | `/prices` | `/latest`, `/history`, `/returns` (prices plus daily and cumulative returns, at most 20 tickers; tickers with no stored price in the window are listed in `missing`), `/collect` (long-running) |
 | `/reports/{kind}/{portfolio}` | `risk`, `exposure`, `income`, `correlation`, `attribution` |
 | `/scenarios` | `/stress`, `/mc`, `/regimes` listings; `POST /stress/{portfolio}` runs |
