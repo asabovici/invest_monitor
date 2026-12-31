@@ -22,6 +22,7 @@ dependencies = [
     "fastapi",
     "uvicorn",
     "edgartools>=6.8.0",
+    "requests>=2.33.0",
 ]
 
 [project.optional-dependencies]

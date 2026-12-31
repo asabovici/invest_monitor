@@ -1,7 +1,13 @@
 import pandas as pd
 import pytest
 
-from src.data.underlyings import MIN_PRICES, coverage, set_manual_symbol, sync_underlyings
+import fcntl
+import os
+
+from src.data.openfigi import RateLimited
+from src.data.underlyings import (
+    MIN_PRICES, coverage, map_symbols, set_manual_symbol, sync_underlyings, underlyings_lock,
+)
 from src.database.database import Database
 from src.models import Asset, AssetType
 
@@ -121,3 +127,100 @@ def test_coverage(db):
         {"key": "c", "symbol": "C", "price_count": MIN_PRICES + 5, "symbol_source": "direct"},
     ]))
     assert coverage(db) == {"total": 3, "mapped": 2, "priced": 2}
+
+
+TOYOTA = {"figi": "F1", "compositeFIGI": "F1", "ticker": "7203", "exchCode": "JP", "marketSector": "Equity"}
+TENCENT = {"figi": "F2", "compositeFIGI": "F2", "ticker": "700", "exchCode": "HK", "marketSector": "Equity"}
+NOW = "2026-12-31T00:00:00+00:00"
+
+
+class FakeFigi:
+    def __init__(self, batch_size=10, fail_on=None, exc=RateLimited):
+        self.batch_size, self.calls, self.fail_on, self.exc = batch_size, [], fail_on, exc
+        self.by_isin = {"JP3633400001": {"data": [TOYOTA]}, "KYG875721634": {"data": [TENCENT]},
+                        "JP0000000002": {"warning": "No identifier found."}}
+
+    def map(self, jobs):
+        self.calls.append(jobs)
+        if self.fail_on == len(self.calls):
+            raise self.exc()
+        return [self.by_isin.get(j["idValue"], {"warning": "No identifier found."}) for j in jobs]
+
+
+@pytest.fixture
+def mdb(tmp_path):
+    d = Database(str(tmp_path))
+    d.save_fund_holdings("F1", "2026-06-30", _h([
+        {"isin": "JP3633400001", "holding_ticker": "7203", "country": "JP", "currency": "JPY"},
+        {"isin": "KYG875721634", "holding_ticker": "700", "country": "KY", "currency": "HKD"},
+        {"isin": "JP0000000002", "holding_ticker": "9999", "country": "JP"},
+    ]), source="edgar")
+    sync_underlyings(d)
+    return d
+
+
+def test_map_symbols(mdb):
+    fig = FakeFigi()
+    res = map_symbols(mdb, fig, NOW)
+    assert res == {"mapped": 2, "unmapped": 1, "remaining": 0, "rate_limited": False}
+    t = _row(mdb, "JP3633400001")
+    assert (t["symbol"], t["currency"], t["symbol_source"], t["exch_code"]) == ("7203.T", "JPY", "openfigi", "JP")
+    assert t["price_status"] == "pending"
+    assert _row(mdb, "KYG875721634")["symbol"] == "0700.HK"
+    w = _row(mdb, "JP0000000002")
+    assert w["symbol_source"] == "none" and w["price_status"] == "none" and w["mapped_at"] == NOW
+    assert fig.calls[0][0] == {"idType": "ID_ISIN", "idValue": "JP0000000002"}  # sorted by key
+
+
+def test_rate_limit_then_resume(mdb):
+    fig = FakeFigi(batch_size=1, fail_on=2)
+    res = map_symbols(mdb, fig, NOW)
+    assert res["rate_limited"] is True and res["remaining"] == 2 and res["mapped"] + res["unmapped"] == 1
+    df = mdb.get_underlyings()
+    assert (df["symbol_source"] == "pending").sum() == 2
+    res = map_symbols(mdb, FakeFigi(batch_size=1), NOW)
+    assert res["remaining"] == 0 and not (mdb.get_underlyings()["symbol_source"] == "pending").any()
+
+
+def test_crash_keeps_first_key(mdb):
+    fig = FakeFigi(batch_size=1, fail_on=2, exc=KeyboardInterrupt)
+    with pytest.raises(KeyboardInterrupt):
+        map_symbols(mdb, fig, NOW)
+    df = mdb.get_underlyings()
+    assert (df["symbol_source"] != "pending").sum() == 1
+    assert len(df) == 3
+
+
+def test_retry_window(mdb):
+    map_symbols(mdb, FakeFigi(), NOW)
+    df = mdb.get_underlyings()
+    df.loc[df["key"] == "JP0000000002", "mapped_at"] = "2026-12-28T00:00:00+00:00"
+    mdb.save_underlyings(df)
+    assert map_symbols(mdb, FakeFigi(), NOW) == {"mapped": 0, "unmapped": 0, "remaining": 0, "rate_limited": False}
+    df.loc[df["key"] == "JP0000000002", "mapped_at"] = "2026-12-23T00:00:00+00:00"
+    mdb.save_underlyings(df)
+    fig = FakeFigi()
+    assert map_symbols(mdb, fig, NOW)["unmapped"] == 1
+    assert _row(mdb, "JP0000000002")["mapped_at"] == NOW
+
+
+def test_manual_rows_skipped(mdb):
+    set_manual_symbol(mdb, "JP3633400001", "TM")
+    fig = FakeFigi()
+    map_symbols(mdb, fig, NOW)
+    sent = [j["idValue"] for c in fig.calls for j in c]
+    assert "JP3633400001" not in sent
+    assert _row(mdb, "JP3633400001")["symbol"] == "TM"
+
+
+def test_lock(mdb):
+    fd = os.open(os.path.join(mdb.data_dir, ".underlyings.lock"), os.O_CREAT | os.O_RDWR)
+    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    try:
+        with pytest.raises(ValueError, match="already being updated"):
+            with underlyings_lock(mdb):
+                pass
+    finally:
+        os.close(fd)
+    with underlyings_lock(mdb):
+        pass

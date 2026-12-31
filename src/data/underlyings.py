@@ -5,11 +5,18 @@
 
 from __future__ import annotations
 
+import fcntl
+import os
 import re
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
 
 import pandas as pd
 
-from src.data.symbols import currency_of, us_symbol
+from src.data.openfigi import RateLimited
+from src.data.symbols import choose_listing, currency_of, us_symbol, yf_symbol
 from src.database.database import Database
 
 MIN_PRICES = 30
@@ -198,3 +205,88 @@ def coverage(db: Database) -> dict:
         counts[i] = _file_stats(db, df.at[i, "symbol"])["price_count"]
     return {"total": int(len(df)), "mapped": int(mapped.sum()),
             "priced": int((mapped & (counts >= MIN_PRICES)).sum())}
+
+
+@contextmanager
+def underlyings_lock(db: Database) -> Iterator[None]:
+    """Exclusive, non-blocking, cross-process lock: one symbol/price update per dataset at a time."""
+    os.makedirs(db.data_dir, exist_ok=True)
+    fd = os.open(os.path.join(db.data_dir, ".underlyings.lock"), os.O_CREAT | os.O_RDWR)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise ValueError(
+                "Underlying symbols or prices are already being updated; try again when that finishes."
+            ) from None
+        yield
+    finally:
+        os.close(fd)  # closing releases the flock
+
+
+def _parse(ts: str) -> datetime:
+    d = datetime.fromisoformat(ts)
+    return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
+
+
+def _stale(mapped_at, now: str, retry_days: int) -> bool:
+    if mapped_at is None:
+        return True
+    return _parse(mapped_at) < _parse(now) - timedelta(days=retry_days)
+
+
+def _apply_result(df: pd.DataFrame, i, res: dict, now: str) -> bool:
+    """Write one OpenFIGI result onto row ``i``; True if it produced a symbol."""
+    best = None
+    data = res.get("data") if isinstance(res, dict) else None
+    if data:
+        best = choose_listing(data, _clean(df.at[i, "isin"]), _clean(df.at[i, "holding_currency"]))
+    sym = yf_symbol(best["exchCode"], best["ticker"]) if best else None
+    if sym:
+        vals = {"symbol": sym, "currency": currency_of(sym), "exch_code": best["exchCode"],
+                "symbol_source": "openfigi", "price_status": "pending"}
+    else:
+        vals = {"symbol": None, "currency": None, "exch_code": None,
+                "symbol_source": "none", "price_status": "none"}
+    for c, v in {**vals, "mapped_at": now}.items():
+        df.at[i, c] = v
+    return bool(sym)
+
+
+def map_symbols(db: Database, client, now: str, deadline: float | None = None, retry_days: int = 7) -> dict:
+    """Map pending (and stale unmapped) underlyings through OpenFIGI. The caller holds the lock."""
+    df = db.get_underlyings().astype(object)
+    todo = []
+    for i in df.index:
+        src = df.at[i, "symbol_source"]
+        has_id = _clean(df.at[i, "isin"]) or _clean(df.at[i, "cusip"])
+        if src == "pending" or (src == "none" and has_id and _stale(_clean(df.at[i, "mapped_at"]), now, retry_days)):
+            todo.append(i)
+    todo.sort(key=lambda i: df.at[i, "key"])
+    mapped = unmapped = 0
+    done = 0
+    rate_limited = False
+    size = client.batch_size
+    for start in range(0, len(todo), size):
+        if deadline is not None and time.monotonic() > deadline:
+            break
+        chunk = todo[start:start + size]
+        jobs = []
+        for i in chunk:
+            isin = _clean(df.at[i, "isin"])
+            jobs.append({"idType": "ID_ISIN", "idValue": isin} if isin
+                        else {"idType": "ID_CUSIP", "idValue": _clean(df.at[i, "cusip"])})
+        try:
+            results = client.map(jobs)
+        except RateLimited:
+            rate_limited = True
+            break
+        for i, res in zip(chunk, results):
+            if _apply_result(df, i, res, now):
+                mapped += 1
+            else:
+                unmapped += 1
+        done += len(chunk)
+        db.save_underlyings(df)
+    return {"mapped": mapped, "unmapped": unmapped, "remaining": len(todo) - done,
+            "rate_limited": rate_limited}
