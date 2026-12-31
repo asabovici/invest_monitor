@@ -199,7 +199,7 @@ def get_holdings_page(
             issuer_category=_text(r["issuer_category"]), value_usd=_number(r["value_usd"]),
             maturity_date=_text(r["maturity_date"]), coupon=_number(r["coupon"]),
             payoff=_text(r["payoff"]), sector=_text(r["sector"]),
-            underlying_key=key, symbol=_text(u["symbol"]) if u is not None else None,
+            underlying_key=key if u is not None else None, symbol=_text(u["symbol"]) if u is not None else None,
             symbol_source=_text(u["symbol_source"]) if u is not None else None,
             priced=key in priced,
         )

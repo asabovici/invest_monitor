@@ -23,6 +23,18 @@ def test_seed_calculates_metrics(tmp_path):
     assert set(m["portfolio_name"]) == set(demo.DEMO_PORTFOLIOS)
 
 
+def test_demo_underlyings_priced_under_the_lock(tmp_path):
+    """M6: the demo's underlyings write waits for nobody: it refuses while an update holds the lock."""
+    from src.data.underlyings import UnderlyingsBusy, underlyings_lock
+    from src.database.database import Database
+
+    db = Database(str(tmp_path / "d"))
+    with underlyings_lock(db):
+        with pytest.raises(UnderlyingsBusy):
+            demo._price_demo_underlyings(db, pd.bdate_range("2026-01-01", periods=40))
+    assert db.get_underlyings().empty
+
+
 def test_reset_keeps_sector_betas_only(tmp_path):
     d = tmp_path / "data_demo"
     demo.seed(str(d))

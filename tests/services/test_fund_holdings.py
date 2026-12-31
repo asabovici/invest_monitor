@@ -258,3 +258,24 @@ def test_priced_pct_zero_weight_and_null_keys(d):
     _get_db(d).save_fund_holdings("VTI", "2026-09-30", _rows([{"weight": -0.1, "isin": "US0000000001"}]),
                                   source="edgar", filing_id="f")
     assert svc.list_funds(d).funds[0].priced_pct == 0.0
+
+
+def test_page_rows_outside_underlyings_have_no_key(d):
+    """M2: a row whose key is not in the underlyings table (bond, cash, not yet synced) offers no "Set symbol"."""
+    _three_rows(d)
+    _seed_underlyings(d, {"US0000000001": ("AAA", "openfigi", 40)})
+    rows = {r.isin: r for r in svc.get_holdings_page(d, "VTI").rows}
+    assert rows["US0000000001"].underlying_key == "US0000000001"
+    assert rows["US0000000002"].underlying_key is None and rows["US0000000002"].symbol is None
+
+
+def test_manual_symbol_equal_to_held_ticker_is_priced_from_its_price_file(d):
+    """F2: a manual symbol that is a held ticker is priced from prices/<T>.parquet (its download is skipped)."""
+    db = _get_db(d)
+    db.save_prices("AAPL", pd.DataFrame({"Close": range(1, 41)}, index=pd.date_range("2026-01-01", periods=40)))
+    _three_rows(d)
+    _seed_underlyings(d, {"US0000000001": ("AAPL", "manual", 0)})
+    res = svc.list_funds(d)
+    assert res.underlyings.priced == 1 and res.funds[0].priced_pct == pytest.approx(0.5)
+    rows = {r.underlying_key: r for r in svc.get_holdings_page(d, "VTI").rows}
+    assert rows["US0000000001"].priced
