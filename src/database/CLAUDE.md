@@ -18,6 +18,8 @@ on first call via `_init_store`):
 ├── trades.parquet
 ├── fund_holdings.parquet           # keyed (fund_ticker, as_of_date, source); source is csv or edgar
 ├── fund_holdings_refresh.parquet   # one row per fund: last EDGAR refresh attempt, status, message
+├── underlyings.parquet             # one row per equity held inside a fund: identity, exchange symbol, price status
+├── underlying_prices.parquet       # long (symbol, date, close) closes for those symbols
 ├── fund_profiles.parquet
 ├── sector_betas.parquet
 ├── daily_security_metrics.parquet
@@ -49,6 +51,9 @@ on first call via `_init_store`):
 | `get_historical_prices(tickers, start)` | Join all per-ticker files; **cash-style backfill** for missing tickers | See below |
 | `save_daily_*` / `get_daily_*` | Upsert keyed on `(date, ticker)` / `(date, portfolio_name, ticker)` | — |
 | `save_fund_holdings`, `get_fund_holdings` | Multi-snapshot per `(fund_ticker, as_of_date, source)`; getters default to `sources=("csv",)` so Streamlit sees CSV rows only | — |
+| `get_underlyings` / `save_underlyings` | The underlyings table (`UNDERLYING_COLUMNS`); save is atomic and keeps only those columns | — |
+| `get_underlying_prices(symbols, start)` | Wide closes per symbol; a held asset's ticker is read from `prices/` | — |
+| `upsert_underlying_prices(df_long)` / `underlying_price_stats()` | Merge on `(symbol, date)` keeping the last; per-symbol first/last/count | — |
 | `get_sector_betas` / `save_sector_betas` | Long-format pairwise betas | — |
 
 ## Invariants you must respect

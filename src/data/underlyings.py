@@ -1,0 +1,196 @@
+"""Underlyings table: every equity held inside a fund, with its exchange symbol and price status.
+
+``sync_underlyings`` needs no network; it builds the table from stored holdings snapshots.
+"""
+
+from __future__ import annotations
+
+import re
+
+import pandas as pd
+
+from src.data.symbols import currency_of, us_symbol
+from src.database.database import Database
+
+MIN_PRICES = 30
+
+_EQUITY_CATEGORIES = {"EC", "EP"}
+_IDENTITY = ("isin", "cusip", "ticker", "name", "country", "holding_currency")
+_PRICE_FIELDS = ("price_status", "first_price_date", "last_price_date", "price_count", "prices_tried_at")
+_KEEP_SOURCES = {"manual", "openfigi", "holding"}
+_SYMBOL_RE = re.compile(r"^[A-Z0-9.\-=^]{1,24}$")
+
+
+def _clean(v):
+    if v is None:
+        return None
+    try:
+        if pd.isna(v):
+            return None
+    except (TypeError, ValueError):
+        pass
+    if isinstance(v, str):
+        v = v.strip()
+        return v or None
+    return v
+
+
+def underlying_key(isin, cusip, ticker) -> str | None:
+    isin, cusip, ticker = _clean(isin), _clean(cusip), _clean(ticker)
+    if isin:
+        return str(isin)
+    if cusip:
+        return str(cusip)
+    if ticker:
+        return "TICKER:" + str(ticker).upper()
+    return None
+
+
+def _qualifies(r) -> bool:
+    cat = _clean(r.get("asset_category"))
+    if cat is not None:
+        if cat not in _EQUITY_CATEGORIES:
+            return False
+    elif _clean(r.get("asset_type")) not in ("Stock", "ETF"):
+        return False
+    if _clean(r.get("is_derivative")) in (True, "True", "true", 1):
+        return False
+    if _clean(r.get("payoff")) == "Short":
+        return False
+    w = _clean(r.get("weight"))
+    return w is not None and float(w) > 0
+
+
+def _candidate_rows(db: Database) -> dict[str, dict]:
+    snaps = db.list_fund_holdings_snapshots()
+    found: dict[str, dict] = {}
+    if snaps.empty:
+        return found
+    newest = snaps.groupby(["fund_ticker", "source"])["as_of_date"].max().reset_index()
+    for _, s in newest.iterrows():
+        df = db.get_fund_holdings(s["fund_ticker"], s["as_of_date"], sources=(s["source"],))
+        for r in df.to_dict("records"):
+            if not _qualifies(r):
+                continue
+            ident = {
+                "isin": _clean(r.get("isin")), "cusip": _clean(r.get("cusip")),
+                "ticker": _clean(r.get("holding_ticker")), "name": _clean(r.get("holding_name")),
+                "country": _clean(r.get("country")), "holding_currency": _clean(r.get("currency")),
+            }
+            key = underlying_key(ident["isin"], ident["cusip"], ident["ticker"])
+            if key is None:
+                continue
+            cur = found.setdefault(key, {c: None for c in _IDENTITY})
+            for c in _IDENTITY:
+                if cur[c] is None and ident[c] is not None:
+                    cur[c] = ident[c]
+    return found
+
+
+def _blank_prices(status: str) -> dict:
+    return {"price_status": status, "first_price_date": None, "last_price_date": None,
+            "price_count": 0, "prices_tried_at": None}
+
+
+def _initial(row: dict) -> dict:
+    """Symbol fields for a row under the new-key rule."""
+    isin, cusip = row.get("isin"), row.get("cusip")
+    us = (isin and str(isin).upper().startswith("US")) or (not isin and row.get("country") in (None, "US"))
+    sym = us_symbol(row.get("ticker")) if us else None
+    if sym:
+        return {"symbol": sym, "currency": currency_of(sym), "exch_code": None,
+                "symbol_source": "holding", "mapped_at": None, **_blank_prices("pending")}
+    src = "pending" if (isin or cusip) else "none"
+    return {"symbol": None, "currency": None, "exch_code": None, "symbol_source": src,
+            "mapped_at": None, **_blank_prices("none")}
+
+
+def _direct_assets(db: Database) -> tuple[dict, set]:
+    a = db.get_all_assets()
+    a = a[~a["asset_type"].isin(["Cash", "CD"])]
+    by_isin = {str(i).upper(): t for t, i in zip(a["ticker"], a["isin"]) if i}
+    return by_isin, set(a["ticker"])
+
+
+def _file_stats(db: Database, ticker: str) -> dict:
+    wide = db.get_underlying_prices([ticker])
+    if wide.empty or ticker not in wide.columns:
+        return {"first_price_date": None, "last_price_date": None, "price_count": 0}
+    s = wide[ticker].dropna()
+    if s.empty:
+        return {"first_price_date": None, "last_price_date": None, "price_count": 0}
+    return {"first_price_date": s.index.min().date().isoformat(),
+            "last_price_date": s.index.max().date().isoformat(), "price_count": int(len(s))}
+
+
+def sync_underlyings(db: Database) -> dict:
+    candidates = _candidate_rows(db)
+    existing = {r["key"]: {k: _clean(v) for k, v in r.items()} for r in db.get_underlyings().to_dict("records")}
+    by_isin, tickers = _direct_assets(db)
+    added = 0
+
+    for key, ident in candidates.items():
+        if key in existing:
+            row = existing[key]
+            row.update(ident)
+            if row["symbol_source"] in ("direct", "none", "pending"):
+                row.update(_initial(row))
+        else:
+            row = {"key": key, **ident, **_initial(ident)}
+            existing[key] = row
+            added += 1
+
+    direct = 0
+    for row in existing.values():
+        if row["symbol_source"] == "direct":
+            row.update(_initial(row))  # re-evaluated below
+        if row["symbol_source"] == "manual":
+            continue
+        isin = row.get("isin")
+        tk = by_isin.get(str(isin).upper()) if isin else None
+        if tk is None and row.get("symbol") in tickers:
+            tk = row["symbol"]
+        if tk is not None:
+            row.update({"symbol": tk, "currency": currency_of(tk), "exch_code": None,
+                        "symbol_source": "direct", "mapped_at": None,
+                        "price_status": "direct", "prices_tried_at": None, **_file_stats(db, tk)})
+            direct += 1
+
+    out = pd.DataFrame(list(existing.values()))
+    db.save_underlyings(out)
+    return {"added": added, "total": len(existing), "direct": direct}
+
+
+def set_manual_symbol(db: Database, key: str, symbol: str | None) -> dict:
+    df = db.get_underlyings()
+    idx = df.index[df["key"] == key]
+    if len(idx) == 0:
+        raise ValueError(f"Underlying '{key}' not found.")
+    sym = None
+    if symbol is not None:
+        sym = symbol.strip().upper()
+        if not _SYMBOL_RE.match(sym):
+            raise ValueError("Symbol must be 1–24 characters: letters, digits, . - = ^")
+    i = idx[0]
+    row = {k: _clean(v) for k, v in df.loc[i].to_dict().items()}
+    if sym is not None:
+        row.update({"symbol": sym, "currency": currency_of(sym), "exch_code": None,
+                    "symbol_source": "manual",
+                    "mapped_at": pd.Timestamp.now(tz="UTC").isoformat(), **_blank_prices("pending")})
+    elif row.get("isin") or row.get("cusip"):
+        row.update({"symbol": None, "currency": None, "exch_code": None,
+                    "symbol_source": "pending", "mapped_at": None, **_blank_prices("none")})
+    else:
+        row.update(_initial(row))
+    df = df.astype(object)
+    for c, v in row.items():
+        df.at[i, c] = v
+    db.save_underlyings(df)
+    return {k: _clean(v) for k, v in db.get_underlyings().loc[i].to_dict().items()}
+
+
+def coverage(db: Database) -> dict:
+    df = db.get_underlyings()
+    mapped = df["symbol"].notna() & (df["symbol"] != "")
+    return {"total": int(len(df)), "mapped": int(mapped.sum()),
+            "priced": int((mapped & (df["price_count"] >= MIN_PRICES)).sum())}
