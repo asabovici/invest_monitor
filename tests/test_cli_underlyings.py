@@ -77,3 +77,71 @@ def test_holdings_job_records_other_failures(tmp_path, monkeypatch):
     _patch(monkeypatch)
     out = prod._refresh_fund_holdings_job(db)
     assert out["refreshed"] == ["F1"] and out["underlyings"] == "failed: kaput"
+
+
+def _result(rate_limited=False, remaining=0, error=None):
+    sec = {"remaining": remaining, "rate_limited": rate_limited, "error": error}
+    return {"sync": {"added": 0}, "map": {"remaining": 0, "rate_limited": False, "error": None},
+            "prices": sec, "coverage": {"total": 1, "mapped": 1, "priced": 0}}
+
+
+def _scripted(monkeypatch, results):
+    calls, sleeps = [], []
+    seq = iter(results)
+
+    def fake_update(db, figi, source, minutes):
+        calls.append(minutes)
+        r = next(seq)
+        if isinstance(r, BaseException):
+            raise r
+        return r
+
+    monkeypatch.setattr("src.data.underlyings.update_underlyings", fake_update)
+    monkeypatch.setattr("src.cli._sleep", sleeps.append)
+    _patch(monkeypatch)
+    return calls, sleeps
+
+
+def test_update_without_minutes_waits_out_rate_limits_until_done(tmp_path, monkeypatch):
+    calls, sleeps = _scripted(monkeypatch, [_result(True, 5), _result(True, 2), _result()])
+    result = CliRunner().invoke(cli, ["underlyings", "update", "--data-dir", str(tmp_path)])
+    assert result.exit_code == 0, result.output
+    assert calls == [None, None, None] and sleeps == [25 * 60, 25 * 60]
+    assert result.output.count("Rate limited; waiting 25 minutes then continuing") == 2
+
+
+def test_update_loop_stops_on_error_and_when_nothing_remains(tmp_path, monkeypatch):
+    calls, sleeps = _scripted(monkeypatch, [_result(True, 5, error="boom")])
+    assert CliRunner().invoke(cli, ["underlyings", "update", "--data-dir", str(tmp_path)]).exit_code == 0
+    assert calls == [None] and sleeps == []
+    calls, sleeps = _scripted(monkeypatch, [_result(True, 0)])
+    assert CliRunner().invoke(cli, ["underlyings", "update", "--data-dir", str(tmp_path)]).exit_code == 0
+    assert calls == [None] and sleeps == []
+
+
+def test_update_with_minutes_runs_once(tmp_path, monkeypatch):
+    calls, sleeps = _scripted(monkeypatch, [_result(True, 5)])
+    result = CliRunner().invoke(cli, ["underlyings", "update", "--data-dir", str(tmp_path), "--minutes", "5"])
+    assert result.exit_code == 0 and calls == [5.0] and sleeps == []
+
+
+def test_update_ctrl_c_exits_cleanly(tmp_path, monkeypatch):
+    calls, _ = _scripted(monkeypatch, [_result(True, 5), KeyboardInterrupt()])
+    result = CliRunner().invoke(cli, ["underlyings", "update", "--data-dir", str(tmp_path)])
+    assert result.exit_code == 0, result.output
+    assert "progress so far is kept" in result.output and len(calls) == 2
+
+
+def test_update_rejects_negative_minutes(tmp_path):
+    result = CliRunner().invoke(cli, ["underlyings", "update", "--data-dir", str(tmp_path), "--minutes", "-1"])
+    assert result.exit_code == 2
+
+
+def test_underlyings_job_skips_when_locked(tmp_path, monkeypatch):
+    import src.production as prod
+    from src.data.underlyings import underlyings_lock
+
+    db = Database(str(tmp_path))
+    _patch(monkeypatch)
+    with underlyings_lock(db):
+        assert prod._collect_underlying_prices_job(db) == {"skipped": "already running"}

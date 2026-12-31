@@ -158,7 +158,7 @@ def test_refresh_fund_holdings_job_is_registered_weekly() -> None:
     assert job["interval_minutes"] == 60 * 24 * 7
 
 
-def test_collect_underlying_prices_job_is_registered_daily_after_collect_prices() -> None:
+def test_collect_underlying_prices_job_is_registered_every_two_hours_after_collect_prices() -> None:
     import importlib
     import src.production as prod_mod
 
@@ -166,8 +166,8 @@ def test_collect_underlying_prices_job_is_registered_daily_after_collect_prices(
     names = list(real.JOB_REGISTRY)
     assert names.index("collect_underlying_prices") == names.index("collect_prices") + 1
     job = real.JOB_REGISTRY["collect_underlying_prices"]
-    assert job["interval_minutes"] == 60 * 24
+    assert job["interval_minutes"] == 60 * 2
     assert job["description"] == (
-        "Map fund holdings to exchange symbols and collect their prices and FX rates "
-        "(30-minute budget; resumes where it stopped)."
+        "Every 2 hours, map fund holdings to exchange symbols and collect their prices "
+        "and FX rates (30-minute budget; resumes where it stopped)."
     )
