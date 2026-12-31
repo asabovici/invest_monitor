@@ -440,6 +440,10 @@ The **⚙️ Production** view (and `invest-monitor production` CLI group) wraps
 
 Each job runs inside a try/except. Exceptions are captured into `production_runs.error_message` + a 4-frame traceback in `details`, and the job's `last_status` flips to `error` so it lights up in the dashboard's **🚨 Issues** tab.
 
+### Underlying symbols and prices
+
+The daily `collect_underlying_prices` job (also run after each `refresh_fund_holdings`) maps fund holdings to exchange symbols through OpenFIGI and collects their prices and FX rates, resuming where it stopped. The first fill can take an hour; `invest-monitor underlyings update` does it in one go (`--minutes N` caps it, `invest-monitor underlyings status` shows coverage). Setting `OPENFIGI_API_KEY` in `.env` makes it faster.
+
 ### How to wire automation
 
 Three options, ordered from easiest to most manual:

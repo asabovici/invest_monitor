@@ -64,7 +64,32 @@ def _refresh_fund_holdings_job(db: Database) -> dict:
     from src.data.edgar import EdgarClient
     from src.data.fund_holdings_refresh import refresh_fund_holdings
 
-    return refresh_fund_holdings(db, EdgarClient())
+    result = refresh_fund_holdings(db, EdgarClient())
+    result["underlyings"] = _update_underlyings_note(db)
+    return result
+
+
+def _update_underlyings_note(db: Database) -> Any:
+    from src.data.openfigi import OpenFigiClient
+    from src.data.underlying_prices import YFinancePriceSource
+    from src.data.underlyings import update_underlyings
+
+    try:
+        return update_underlyings(db, OpenFigiClient(), YFinancePriceSource(), minutes=30)
+    except ValueError as exc:
+        if "already being updated" in str(exc):
+            return "skipped: already running"
+        return f"failed: {exc}"
+    except Exception as exc:  # the holdings refresh already succeeded; do not lose it
+        return f"failed: {exc}"
+
+
+def _collect_underlying_prices_job(db: Database) -> dict:
+    from src.data.openfigi import OpenFigiClient
+    from src.data.underlying_prices import YFinancePriceSource
+    from src.data.underlyings import update_underlyings
+
+    return update_underlyings(db, OpenFigiClient(), YFinancePriceSource(), minutes=30)
 
 
 JobCallable = Callable[[Database], dict]
@@ -75,6 +100,12 @@ JOB_REGISTRY: dict[str, dict[str, Any]] = {
         "callable":         _collect_prices_job,
         "interval_minutes": 60 * 24,           # daily
         "description":      "Fetch latest yfinance prices for every tracked ticker.",
+    },
+    "collect_underlying_prices": {
+        "callable":         _collect_underlying_prices_job,
+        "interval_minutes": 60 * 24,           # daily
+        "description":      "Map fund holdings to exchange symbols and collect their prices and FX rates "
+                            "(30-minute budget; resumes where it stopped).",
     },
     "refresh_attribution": {
         "callable":         _refresh_attribution_job,

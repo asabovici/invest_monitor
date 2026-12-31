@@ -142,6 +142,43 @@ def demo_reset():
 
 
 @cli.group()
+def underlyings():
+    """Fund-holding underlying symbols and prices."""
+    pass
+
+
+@underlyings.command("update")
+@click.option("--data-dir", default="data", show_default=True)
+@click.option("--minutes", type=float, default=None, help="Time budget in minutes (default: no limit).")
+def underlyings_update(data_dir, minutes):
+    """Map underlyings to exchange symbols and collect their prices (resumes where it stopped)."""
+    from src.data.openfigi import OpenFigiClient
+    from src.data.underlying_prices import YFinancePriceSource
+    from src.data.underlyings import update_underlyings
+
+    from src.services._db import _get_db
+
+    try:
+        result = update_underlyings(_get_db(data_dir), OpenFigiClient(), YFinancePriceSource(), minutes=minutes)
+    except ValueError as exc:
+        raise click.ClickException(str(exc))
+    for section in ("sync", "map", "prices", "coverage"):
+        for k, v in result[section].items():
+            click.echo(f"{section}.{k}: {v}")
+
+
+@underlyings.command("status")
+@click.option("--data-dir", default="data", show_default=True)
+def underlyings_status(data_dir):
+    """Show how many underlyings are mapped and priced."""
+    from src.data.underlyings import coverage
+    from src.services._db import _get_db
+
+    for k, v in coverage(_get_db(data_dir)).items():
+        click.echo(f"{k}: {v}")
+
+
+@cli.group()
 def summaries():
     """Manage stored summaries of past agent conversations."""
     pass

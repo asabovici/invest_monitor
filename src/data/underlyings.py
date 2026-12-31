@@ -298,3 +298,20 @@ def map_symbols(db: Database, client, now: str, deadline: float | None = None, r
         db.save_underlyings(df)
     return {"mapped": mapped, "unmapped": unmapped, "remaining": len(todo) - done,
             "rate_limited": rate_limited, "error": error}
+
+
+def update_underlyings(db: Database, figi_client, price_source, minutes: float | None) -> dict:
+    """Sync, map and price every fund underlying under one lock and one shared time budget.
+
+    Prices still run after mapping stops on the deadline or a rate limit, for the symbols already known.
+    """
+    from src.data.underlying_prices import collect_underlying_prices  # lazy: avoids a circular import
+
+    deadline = None if minutes is None else time.monotonic() + minutes * 60
+    with underlyings_lock(db):
+        now = datetime.now(timezone.utc).isoformat()
+        today = datetime.now().date().isoformat()
+        sync = sync_underlyings(db)
+        mapped = map_symbols(db, figi_client, now, deadline=deadline)
+        prices = collect_underlying_prices(db, price_source, today, deadline=deadline)
+    return {"sync": sync, "map": mapped, "prices": prices, "coverage": coverage(db)}

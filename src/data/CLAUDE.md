@@ -64,6 +64,13 @@ snapshots stack — useful for the Lookthrough tab's history view.
 - `edgar.py` — `EdgarClient.fetch_latest(ticker, edgar_id)` fetches a fund's latest SEC N-PORT report through edgartools and maps it to the holdings columns. The identity comes from `EDGAR_IDENTITY`. `edgar_id` is an EDGAR series id (`S` + 9 digits) only, never a CIK.
 - `fund_holdings_refresh.py` — refreshes funds from EDGAR, records each attempt in `fund_holdings_refresh.parquet`, and backfills CUSIP/ISIN on assets. Refreshes are serialised by a lock file.
 
+## Underlying symbols and prices
+
+- `symbols.py` — pure helpers that turn OpenFIGI listings into yfinance symbols (`choose_listing`, `yf_symbol`, `currency_of`, `us_symbol`).
+- `openfigi.py` — `OpenFigiClient`, batched ISIN/CUSIP to listing lookups; optional `OPENFIGI_API_KEY`; raises `RateLimited` on 429.
+- `underlyings.py` — the underlyings table: `sync_underlyings`, `map_symbols`, `coverage`, `underlyings_lock`, and `update_underlyings` (sync, map and price under one lock and deadline).
+- `underlying_prices.py` — `YFinancePriceSource` and `collect_underlying_prices`: resumable batched price and FX downloads for mapped underlyings.
+
 ## Conventions
 
 - `CostBasis` in the input is total; storage is per-share. Don't change
